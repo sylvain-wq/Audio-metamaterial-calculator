@@ -1,131 +1,171 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="fr">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Audio Metamaterial Calculator</title>
-  <link rel="stylesheet" href="css/style.css">
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Calculateur de métamatériaux audio</title>
+    <link rel="stylesheet" href="css/style.css?v=1">
+    <link rel="stylesheet" href="css/mouse.css?v=1">
 </head>
 <body>
-  <header>
-    <h1>Audio Metamaterial Calculator</h1>
-    <p class="tagline">Design 3D-printable broadband acoustic metamaterial
-      absorbers — quarter-wave channel arrays folded into a spiral maze
-      (KEF-MAT-style). Physics validated against published measurements.</p>
-  </header>
-
-  <main>
-    <section class="panel" id="inputs">
-      <h2>1 — Design parameters</h2>
-
-      <div class="field">
-        <label for="mode">Configuration</label>
-        <select id="mode">
-          <option value="duct" selected>Duct-loaded disc (behind a tweeter
-            / compression driver)</option>
-          <option value="panel">Normal-incidence panel (room / enclosure
-            lining)</option>
-        </select>
-      </div>
-
-      <div class="grid2">
-        <div class="field">
-          <label for="f1">Lowest frequency f<sub>1</sub> [Hz]</label>
-          <input type="number" id="f1" value="620" min="50" max="5000">
+    <div class="container">
+        <div class="header">
+            <a id="audioatrium_home" class="audioatrium-brand" href="https://www.audioatrium.com/" target="_blank" rel="noopener noreferrer" aria-label="AudioAtrium, site web (nouvel onglet)">
+                <svg class="audioatrium-mark" aria-hidden="true" viewBox="0 0 48 48" fill="none"><circle cx="20" cy="20" r="15"/><path d="M31 31l10 10M10 17h4l7-5v16l-7-5h-4zM25 15c2.5 2.7 2.5 7.3 0 10M28 12c4 4.3 4 11.7 0 16"/></svg>
+                <span><span class="audioatrium-wordmark">AudioAtrium</span><small class="audioatrium-tagline">SOUND · SCIENCE · CURIOSITY</small></span>
+            </a>
+            <div class="header-tools">
+                <button type="button" id="language_toggle" class="language-toggle">English</button>
+            </div>
+            <h1>Calculateur de métamatériaux audio</h1>
+            <p>Conception d'absorbeurs acoustiques à métamatériaux imprimables en 3D</p>
+            <small>Réseaux de canaux quart d'onde repliés en labyrinthe — physique validée contre Cai 2014, Gao 2020 et Yang 2017</small>
+            <p class="header-notice">Projet expérimental : les prédictions sont théoriques. Les tolérances d'impression, l'assemblage et la porosité du matériau influencent les résultats réels. L'auteur n'est pas responsable des résultats.</p>
+            <p class="header-contact"><span>Application de Sylvain Paquette</span>
+                <a href="mailto:sylvain@sylvainpaquette.com" class="email-link"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span class="visually-hidden">Envoyer un courriel à Sylvain Paquette</span></a>
+                <a href="https://github.com/sylvain-wq/Audio-metamaterial-calculator" class="project-link" target="_blank" rel="noopener noreferrer">GitHub</a>
+            </p>
+            <p class="header-feedback">Merci de me rapporter tout problème ou piste d'amélioration par courriel.</p>
         </div>
-        <div class="field">
-          <label for="f2">Highest frequency f<sub>2</sub> [Hz]</label>
-          <input type="number" id="f2" value="5000" min="200" max="12000">
+
+        <div class="content">
+            <!-- CONFIGURATEUR (GAUCHE) -->
+            <div class="section configurator">
+                <h2>Configurateur</h2>
+
+                <div class="info-box">
+                    La conception se met à jour automatiquement lorsque vous modifiez les paramètres.
+                </div>
+
+                <form id="config_form">
+                    <div class="form-group">
+                        <label for="mode">Configuration de l'absorbeur</label>
+                        <select id="mode">
+                            <option value="duct" selected>Disque en bout de conduit (derrière un tweeter)</option>
+                            <option value="panel">Panneau en incidence normale (pièce / enceinte)</option>
+                        </select>
+                        <small>Le mode conduit reproduit le principe du KEF MAT : l'adaptation se fait sur la section du conduit.</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="f1">Fréquence basse de la bande (Hz)</label>
+                        <input type="number" id="f1" min="50" max="5000" value="620" step="any">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="f2">Fréquence haute de la bande (Hz)</label>
+                        <input type="number" id="f2" min="200" max="12000" value="5000" step="any">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="discD">Diamètre du disque / de la face (mm)</label>
+                        <input type="number" id="discD" min="30" max="400" value="100" step="any">
+                    </div>
+
+                    <div class="form-group" id="duct_field">
+                        <label for="ductD">Diamètre du conduit (mm)</label>
+                        <input type="number" id="ductD" min="5" max="100" value="14" step="any">
+                        <small>La sortie arrière du moteur ou du guide d'onde qui alimente l'absorbeur.</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="loss">Facteur de pertes</label>
+                        <input type="number" id="loss" min="0.5" max="6" value="1.5" step="0.1">
+                        <small>1 = parois lisses | 1,5 ≈ rugosité FDM | 3 ≈ mousse dans les canaux</small>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="chw">Largeur des canaux (mm)</label>
+                        <input type="number" id="chw" min="0" max="8" value="0" step="0.5">
+                        <small>0 = optimisation automatique de la largeur.</small>
+                    </div>
+
+                    <div class="control-group" role="group" aria-labelledby="printer_label">
+                        <fieldset class="unit-toggle">
+                            <legend id="printer_label">Contraintes d'impression</legend>
+                            <div class="form-group">
+                                <label for="minch">Canal minimal imprimable (mm)</label>
+                                <input type="number" id="minch" min="0.8" max="4" value="2.0" step="0.1">
+                            </div>
+                            <div class="form-group">
+                                <label for="wall">Épaisseur des parois (mm)</label>
+                                <input type="number" id="wall" min="0.4" max="2" value="0.8" step="0.1">
+                                <small>0,8 mm = deux passes de buse 0,4 mm.</small>
+                            </div>
+                            <div class="form-group">
+                                <label for="plate">Épaisseur des plaques (mm)</label>
+                                <input type="number" id="plate" min="0.6" max="4" value="1.2" step="0.2">
+                            </div>
+                            <div class="form-group">
+                                <label for="bed">Côté du plateau (mm)</label>
+                                <input type="number" id="bed" min="100" max="600" value="220" step="1">
+                            </div>
+                        </fieldset>
+                    </div>
+                </form>
+            </div>
+
+            <!-- RÉSULTATS (DROITE) -->
+            <div class="section results">
+                <h2>Résultats</h2>
+
+                <p id="status" role="status" aria-live="polite"></p>
+                <pre id="summary" hidden></pre>
+                <div id="warnings"></div>
+
+                <div class="tabs" role="tablist">
+                    <button type="button" class="tab-button active" data-tab="tab_curve" role="tab">Courbe d'absorption</button>
+                    <button type="button" class="tab-button" data-tab="tab_maze" role="tab">Labyrinthe 2D</button>
+                    <button type="button" class="tab-button" data-tab="tab_3d" role="tab">Vue 3D</button>
+                </div>
+
+                <div class="tab-content active" id="tab_curve">
+                    <canvas id="chart" width="860" height="380" aria-label="Courbe d'absorption prédite"></canvas>
+                </div>
+
+                <div class="tab-content" id="tab_maze">
+                    <canvas id="maze" width="560" height="560" aria-label="Aperçu 2D du labyrinthe"></canvas>
+                    <p id="mazeInfo" class="muted-note"></p>
+                </div>
+
+                <div class="tab-content" id="tab_3d">
+                    <div class="viewer3d-container">
+                        <canvas id="view3d" aria-label="Vue 3D interactive de la pièce"></canvas>
+                    </div>
+                    <div class="cut-control">
+                        <label for="cut_slider">Coupe de construction — faites glisser pour voir l'intérieur, couche par couche</label>
+                        <input type="range" id="cut_slider" min="0" max="100" value="100" step="1">
+                        <div class="layer-legend">
+                            <span><i class="swatch swatch-bottom"></i> Plaque de fond</span>
+                            <span><i class="swatch swatch-channels"></i> Couche des canaux</span>
+                            <span><i class="swatch swatch-face"></i> Plaque de face percée</span>
+                        </div>
+                    </div>
+                    <p class="muted-note">Rotation : glisser | Zoom : molette | Déplacement : clic droit</p>
+                </div>
+
+                <div class="export-row">
+                    <button type="button" id="stlBtn" disabled>Télécharger le STL</button>
+                    <small id="stl_note"></small>
+                </div>
+            </div>
         </div>
-      </div>
 
-      <div class="grid2">
-        <div class="field">
-          <label for="discD">Disc / face diameter [mm]</label>
-          <input type="number" id="discD" value="100" min="30" max="400">
+        <div class="footer">
+            <p>Physique : conduits viscothermiques de Stinson (1991) · Yang, Chen, Fu &amp; Sheng, <em>Optimal sound-absorbing structures</em>, Mater. Horiz. 4, 673 (2017) · limite de causalité intégrée. Ce projet n'est affilié ni à KEF ni à AMG ; il implémente la physique publiée.</p>
         </div>
-        <div class="field" id="ductField">
-          <label for="ductD">Duct diameter [mm]</label>
-          <input type="number" id="ductD" value="14" min="5" max="100">
-        </div>
-      </div>
+    </div>
 
-      <div class="grid2">
-        <div class="field">
-          <label for="loss">Loss factor
-            <span class="hint">(1 = smooth walls, 1.5 ≈ FDM roughness,
-              3 ≈ foam inserts)</span></label>
-          <input type="number" id="loss" value="1.5" min="0.5" max="6"
-                 step="0.1">
-        </div>
-        <div class="field">
-          <label for="chw">Channel width [mm]
-            <span class="hint">(0 = auto-optimize)</span></label>
-          <input type="number" id="chw" value="0" min="0" max="8"
-                 step="0.5">
-        </div>
-      </div>
-
-      <details>
-        <summary>Printer constraints</summary>
-        <div class="grid2">
-          <div class="field">
-            <label for="minch">Min printable channel [mm]</label>
-            <input type="number" id="minch" value="2.0" min="0.8" max="4"
-                   step="0.1">
-          </div>
-          <div class="field">
-            <label for="wall">Wall thickness [mm]</label>
-            <input type="number" id="wall" value="0.8" min="0.4" max="2"
-                   step="0.1">
-          </div>
-        </div>
-        <div class="grid2">
-          <div class="field">
-            <label for="plate">Plate thickness [mm]</label>
-            <input type="number" id="plate" value="1.2" min="0.6" max="4"
-                   step="0.2">
-          </div>
-          <div class="field">
-            <label for="bed">Bed size [mm]</label>
-            <input type="number" id="bed" value="220" min="100" max="600">
-          </div>
-        </div>
-      </details>
-
-      <button id="designBtn">Design the absorber</button>
-      <p id="status"></p>
-    </section>
-
-    <section class="panel" id="results" hidden>
-      <h2>2 — Result</h2>
-      <pre id="summary"></pre>
-      <div id="warnings"></div>
-      <canvas id="chart" width="860" height="360"></canvas>
-    </section>
-
-    <section class="panel" id="geometry" hidden>
-      <h2>3 — Maze &amp; 3D print</h2>
-      <canvas id="maze" width="520" height="520"></canvas>
-      <p id="mazeInfo"></p>
-      <button id="stlBtn">Download STL</button>
-    </section>
-  </main>
-
-  <footer>
-    <p>Physics: Stinson (1991) visco-thermal ducts · Yang, Chen, Fu &amp;
-      Sheng, <em>Optimal sound-absorbing structures</em>, Mater. Horiz. 4,
-      673 (2017) · causality-limited design. Engine validated against
-      Cai 2014, Gao 2020 and Yang 2017 published measurements.
-      Predictions are theoretical: print tolerances and assembly affect
-      real-world absorption.</p>
-  </footer>
-
-  <script src="vendor/earcut.min.js"></script>
-  <script src="js/engine.js"></script>
-  <script src="js/generator.js"></script>
-  <script src="js/layout.js"></script>
-  <script src="js/stl.js"></script>
-  <script src="js/app.js"></script>
+    <script src="vendor/earcut.min.js"></script>
+    <script src="vendor/three.min.js"></script>
+    <script src="vendor/OrbitControls.js"></script>
+    <script src="js/engine.js"></script>
+    <script src="js/generator.js"></script>
+    <script src="js/layout.js"></script>
+    <script src="js/stl.js"></script>
+    <script src="js/viewer3d.js"></script>
+    <script src="js/i18n.js"></script>
+    <script src="js/app.js"></script>
+    <script src="js/mouse.js"></script>
 </body>
 </html>

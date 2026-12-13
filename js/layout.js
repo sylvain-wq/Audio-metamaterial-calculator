@@ -96,10 +96,7 @@
     const warnings = [];
     const needed = lengths.reduce((a, b) => a + b, 0) + lengths.length * t;
     if (needed > track) {
-      warnings.push("Channels (" + (needed * 100).toFixed(0) +
-        " cm incl. walls) exceed the available track (" +
-        (track * 100).toFixed(0) + " cm): increase D or channel width, " +
-        "or reduce the band.");
+      warnings.push({ code: "trackOverflow", needed: needed, track: track });
     }
 
     const slots = [], mouths = [];

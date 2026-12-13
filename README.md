@@ -8,12 +8,23 @@ Metamaterial Absorption Technology), predicts its absorption curve from
 first-principles visco-thermal acoustics, and exports a printable STL.
 
 Built for the DIY audio community. No server, no build step: a plain static
-web page.
+web page, styled and behaving like the
+[JMLC horn calculator](https://github.com/sylvain-wq/JMLC-horn-calculator)
+(AudioAtrium branding, configurator on the left, results on the right,
+bilingual French/English interface).
 
 ![Maze preview](docs/screenshot-maze.png)
 
 ## Features
 
+- **JMLC-calculator-style interface**: configurator on the left, results on
+  the right, automatic recomputation when parameters change, and a
+  French/English language toggle covering the whole UI including dynamic
+  results and warnings.
+- **Three result views**: predicted absorption curve, 2D maze preview, and
+  an **interactive 3D view** (orbit/zoom/pan) with a **construction cutaway
+  slider** that slices through the layers — pierced face plate, channel
+  maze, bottom plate — to look inside the part.
 - **Two configurations**
   - *Duct-loaded disc* — an absorber terminating a duct, e.g. behind a
     tweeter or compression driver (KEF-MAT-like). Impedance is matched to
@@ -90,14 +101,18 @@ See `docs/PHYSICS.md` for the full equations and references.
 ## Project structure
 
 ```
-index.html            single-page app
-css/style.css
+index.html            single-page app (French source language)
+css/style.css         AudioAtrium dark theme (JMLC-calculator style)
+css/mouse.css         a small secret, borrowed from the JMLC calculator
 js/engine.js          complex arithmetic + visco-thermal physics
 js/generator.js       parametric designer (duct / panel modes)
 js/layout.js          spiral maze folding
 js/stl.js             triangulation (earcut) + binary STL writer
-js/app.js             UI glue, charts, canvas preview
-vendor/earcut.min.js  Mapbox earcut v2.2.4 (ISC license)
+js/viewer3d.js        three.js viewer with construction cutaway slider
+js/i18n.js            French/English toggle (tr() + text-node walker)
+js/app.js             UI glue, auto-update, tabs, charts, canvas preview
+js/mouse.js           keep an eye out for little green mice…
+vendor/               earcut (ISC), three.js r128 (MIT) — see *.LICENSE.txt
 test/                 Node parity & integrity tests + Python reference data
 python/               original research prototype (reference engine)
 ```

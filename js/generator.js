@@ -1,5 +1,5 @@
-/*
- * Audio Metamaterial Calculator — parametric designer.
+﻿/*
+ * Audio Metamaterial Calculator â€” parametric designer.
  *
  * Port of generator.py. Two modes:
  *  - 'duct'  : absorber terminating a duct (KEF-MAT-like). Impedance is
@@ -74,10 +74,7 @@
     if (opt.channelWidth) {
       widths = [opt.channelWidth];
       if (opt.channelWidth < printer.minChannel) {
-        warnings.push("Channel width " +
-          (opt.channelWidth * 1e3).toFixed(1) +
-          " mm is below the printable limit (" +
-          (printer.minChannel * 1e3).toFixed(1) + " mm).");
+        warnings.push({ code: "channelBelowPrintable", w: opt.channelWidth, min: printer.minChannel });
       }
     } else {
       widths = [];
@@ -144,16 +141,14 @@
       thickness = nLayers * cell + printer.wall + 2 * printer.plate;
       const maxLen = Math.max.apply(null, best.lengths);
       if (maxLen > perLayer) {
-        warnings.push("Longest channel (" + (maxLen * 100).toFixed(0) +
-          " cm) exceeds one layer's capacity (" +
-          (perLayer * 100).toFixed(0) + " cm): multi-layer folding needed.");
+        warnings.push({ code: "longestExceedsLayer", maxLen: maxLen,
+                        perLayer: perLayer });
       }
       const dEquiv = sumLen * w * w /
         (Math.PI * opt.ductDiameter * opt.ductDiameter / 4);
       if (dEquiv < dMin && best.score >= ATarget) {
-        warnings.push("Equivalent thickness (" + (dEquiv * 1e3).toFixed(0) +
-          " mm of volume per duct section) is below the causal limit (" +
-          (dMin * 1e3).toFixed(0) + " mm): check consistency.");
+        warnings.push({ code: "belowCausalDuct", dEquiv: dEquiv,
+                        dMin: dMin });
       }
     } else {
       const side = Math.ceil(Math.sqrt(best.n));
@@ -163,31 +158,24 @@
         2 * printer.plate;
       nLayers = Math.max(1, Math.round(thickness / cell));
       if (discArea / (supercell * supercell) < 1) {
-        warnings.push("Face is smaller than the supercell (" +
-          (supercell * 1e3).toFixed(0) + " mm): reduce N or enlarge D.");
+        warnings.push({ code: "faceSmallerSupercell", supercell: supercell });
       }
       if (thickness < dMin && best.score >= ATarget) {
-        warnings.push("Estimated thickness (" + (thickness * 1e3).toFixed(0) +
-          " mm) is below the causal limit (" + (dMin * 1e3).toFixed(0) +
-          " mm): check consistency.");
+        warnings.push({ code: "belowCausalPanel", thickness: thickness,
+                        dMin: dMin });
       }
     }
 
     if (thickness > printer.maxHeight) {
-      warnings.push("Thickness " + (thickness * 1e3).toFixed(0) +
-        " mm exceeds the printer height (" +
-        (printer.maxHeight * 1e3).toFixed(0) + " mm): split the part.");
+      warnings.push({ code: "tooTall", thickness: thickness,
+                      maxHeight: printer.maxHeight });
     }
     if (D > printer.bed) {
-      warnings.push("Diameter " + (D * 1e3).toFixed(0) +
-        " mm exceeds the bed (" + (printer.bed * 1e3).toFixed(0) +
-        " mm): print in sectors.");
+      warnings.push({ code: "tooWide", D: D, bed: printer.bed });
     }
     if (best.score < ATarget) {
-      warnings.push("Predicted mean absorption " + best.score.toFixed(2) +
-        " is below the target " + ATarget.toFixed(2) +
-        " (consider a resistive screen/foam, a narrower band or a " +
-        "thicker part).");
+      warnings.push({ code: "belowTarget", score: best.score,
+                      target: ATarget });
     }
 
     return {
@@ -221,3 +209,4 @@
     module.exports = MMC;
   }
 })(typeof window !== "undefined" ? window : globalThis);
+

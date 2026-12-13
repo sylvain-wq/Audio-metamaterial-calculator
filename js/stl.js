@@ -80,22 +80,38 @@
     }
   }
 
-  /* Build the full part. Returns an ArrayBuffer with binary STL (mm). */
-  function buildSTL(layout) {
+  /* Build the three construction solids separately (for the 3D viewer).
+   * Returns [{name, tris}] with tris in metres. */
+  function buildSolids(layout) {
     const design = layout.design;
     const printer = design.printer || MMC.DEFAULT_PRINTER;
     const w = design.channelWidth;
     const R = design.D / 2;
     const disc = circlePolygon(R);
-    const tris = [];
 
     let z = 0;
-    extrude(disc, [], z, z + printer.plate, tris);          // bottom
+    const bottom = [];
+    extrude(disc, [], z, z + printer.plate, bottom);
     z += printer.plate;
-    extrude(disc, layout.slots, z, z + w, tris);            // channels
+    const channels = [];
+    extrude(disc, layout.slots, z, z + w, channels);
     z += w;
     const mouths = layout.mouths.map((m) => squarePolygon(m[0], m[1], w));
-    extrude(disc, mouths, z, z + printer.plate, tris);      // face
+    const face = [];
+    extrude(disc, mouths, z, z + printer.plate, face);
+    return [
+      { name: "bottom plate", tris: bottom },
+      { name: "channel layer", tris: channels },
+      { name: "face plate", tris: face },
+    ];
+  }
+
+  /* Build the full part. Returns an ArrayBuffer with binary STL (mm). */
+  function buildSTL(layout) {
+    const tris = [];
+    for (const solid of buildSolids(layout)) {
+      tris.push.apply(tris, solid.tris);
+    }
     return writeBinarySTL(tris, 1000);                      // m -> mm
   }
 
@@ -133,6 +149,7 @@
     return buf;
   }
 
+  MMC.buildSolids = buildSolids;
   MMC.buildSTL = buildSTL;
   MMC.writeBinarySTL = writeBinarySTL;
   if (typeof module !== "undefined" && module.exports) {
