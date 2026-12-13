@@ -142,7 +142,8 @@ bilingual French/English interface).
   warnings appear when the ideal square-channel transverse cutoff is reached.
 - **FDM-aware**: minimum printable channel width, wall thickness, bed and
   height limits, and a loss factor accounting for print roughness
-  (roughness *adds* useful acoustic resistance). Printer constraints are
+  as an uncalibrated sensitivity parameter. More loss does not necessarily
+  improve absorption. Printer constraints are
   enabled by default and can be changed or disabled in the collapsed settings.
   The disc prototype tests widths of 4, 6 and 8 mm and counts from 1 to 256
   in powers of two by default. Manual mode offers only 0.5 mm increments from
@@ -225,20 +226,17 @@ the sampled grid does not prove that no solution exists.
 
 ## Validation
 
-The physics engine is a line-by-line port of a Python research prototype
-that was validated against published measurements:
+The JavaScript acoustic calculations are checked against historical Python
+reference data in `test/reference.json` (relative tolerance 0.01% on selected
+absorption values). This checks implementation parity, not physical accuracy:
+both implementations share model assumptions. The historical
+`python/validation.py` contains approximate literature comparisons with
+case-specific assumptions; they are not independent validation of the current
+optimizer or printed geometry. No measured validation of the current assembly
+or coupled loudspeaker enclosure is provided.
 
-| Reference | Check | Result |
-|---|---|---|
-| Cai, Guo, Hu & Yang, APL 105, 121901 (2014) | critical-coupling tube radius (cell R = 30 mm, 400 Hz) | 4.82 mm vs 4.85 mm published (0.6 %) |
-| Gao et al., Sci. Rep. 10, 10705 (2020) | peak frequencies of 4 folded channels | within 4 % of measured peaks |
-| Yang et al., Mater. Horiz. 4, 673 (2017) | 16-channel panel: empty-tube valleys 50–80 %, foam-damped mean > 0.9, causal d_min | reproduced |
-
-The low-level JavaScript acoustic calculations are checked against the
-historical Python reference data in `test/reference.json` (relative error
-below 0.01% on the tested absorption values). The current face-based
-optimizer differs from the historical Python generator and is not validated
-against enclosure measurements.
+The [scientific validation guide](docs/VALIDATION.md) documents a reproducible
+benchmark, evidence gaps, uncertainty and a proposed independent test protocol.
 
 ## How it works (short version)
 
@@ -247,9 +245,8 @@ against enclosure measurements.
 2. Narrow channels dissipate through visco-thermal boundary layers; the
    complex effective density and bulk modulus follow Stinson's modal
    solution for rectangular ducts.
-3. N resonances are log-spaced across the band,
-   `f_n = f₁ · exp(2φ(n−1)/N)`; higher-order modes (3f, 5f…) of the long
-   channels extend coverage upward.
+3. Nominal tunings follow `f_n = min(f₂, f₁ · exp(2φ(n−1)/N))`;
+   higher-order modes (3f, 5f…) of the long channels can contribute.
 4. The array's parallel surface impedance is matched to the incident
    medium (critical coupling) and `α = 1 − |R|²` is predicted.
 5. A flat-target causal estimate is computed for the ideal panel under
@@ -257,7 +254,8 @@ against enclosure measurements.
 6. Each channel is folded across separately printed plates within an isolated
    footprint. Acoustic calculations use the routed centreline length.
 
-See `docs/PHYSICS.md` for the full equations and references.
+See [the physics notes](docs/PHYSICS.md) for the implemented equations and
+[the validation guide](docs/VALIDATION.md) for the proposed review protocol.
 
 ## Project structure
 
@@ -297,9 +295,9 @@ python/               historical research prototype (not the current optimizer)
 - PLA or PETG, layer height ≤ 0.2 mm (taller layers leak between beads
   and kill the resonator Q), 2-perimeter walls, 100 % infill not needed
   if walls are solid.
-- Print roughness is not a defect here: it adds acoustic resistance.
-  Start with the default loss factor 1.5 and calibrate against your
-  printer with measurements if you can.
+- The default loss factor of 1.5 is an uncalibrated modeling assumption,
+  not a measured printer property or guarantee that roughness improves
+  absorption. Calibrate on separate samples and test on held-out samples.
 - The current interface exports individual plates as STL, including a rear
   cap when needed, and all parts as separate STEP files in a ZIP. The pin
   model represents one of the identical alignment pins, which must be made
@@ -319,7 +317,7 @@ python/               historical research prototype (not the current optimizer)
 - Model and measure bends, inter-disc transitions and enclosure coupling.
 - Develop the diffusion tool and validate its physical model.
 - Oblique-incidence / diffuse-field predictions.
-- A measurement guide (DIY impedance tube, ISO 10534-2).
+- Carry out the proposed independent measurement protocol and publish raw data.
 - Expand the existing project-card integration on [audioatrium.com](https://audioatrium.com).
 
 ## References

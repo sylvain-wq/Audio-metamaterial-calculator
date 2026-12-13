@@ -1,22 +1,36 @@
 # Physics
 
 This document gathers the design equations implemented by the calculator.
+For a reproducible numerical example, evidence status and a proposed independent
+measurement protocol, see [VALIDATION.md](VALIDATION.md).
 Time convention: $e^{+j\omega t}$; propagating waves $e^{-j k x}$; losses
 imply $\mathrm{Im}(k) < 0$. Air at 20 °C: $\rho_0 = 1.204$ kg/m³,
 $c_0 = 343$ m/s, $\eta = 1.813\times10^{-5}$ Pa·s, $\gamma = 1.4$,
 $\mathrm{Pr} = 0.71$, $P_0 = 101325$ Pa, $Z_0 = \rho_0 c_0$.
+Dimensions in the equations and engine are in SI units. $Z_c$, $Z_n$,
+$Z_\mathrm{surf}$ and $Z_0$ are **specific** impedances in Pa·s/m, not
+volume-velocity impedances. The UI accepts dimensions in mm or inches and
+converts them to metres.
 
 ## 1. Quarter-wave resonator
 
-A rigid-backed channel of geometric length $L$ resonates at
+The nominal lossless quarter-wave tuning of a rigid-backed channel of
+geometric length $L$ is
 
 $$f_n = \frac{c_0}{4\,(L + \Delta L)}$$
 
-with the radiation end correction for a mouth of effective radius $r$
-opening into an array of surface fraction $\phi$
-(Jiménez, Groby & Romero-García 2021):
+The implemented approximate radiation end correction for a mouth of
+equivalent-area radius $r$ in an array of total open fraction $\phi$ is:
 
 $$\Delta L = 0.82\,\left(1 - 1.35\sqrt{\phi} + 0.31\,\phi^{3/2}\right) r .$$
+
+For a square mouth of width $w$, $r=w/\sqrt{\pi}$. This expression uses a
+single global open fraction; it does not calculate the mutual impedance
+between the actual, non-periodic mouths. Its precise source and applicability
+to this geometry need independent verification. The implemented correction
+is a series inertance, not an actual added length of lossy duct. The
+quarter-wave expression is a tuning heuristic: the absorption maximum can
+shift because of losses and coupling.
 
 ## 2. Visco-thermal losses in a square channel (Stinson 1991)
 
@@ -39,9 +53,12 @@ Wavenumber and characteristic impedance:
 $k = \omega\sqrt{\rho_\mathrm{eff}/K_\mathrm{eff}}$ (branch with
 $\mathrm{Im}\,k \le 0$), $Z_c = \sqrt{\rho_\mathrm{eff} K_\mathrm{eff}}$.
 
-The number of modes is chosen adaptively,
-$N_\mathrm{modes} \ge 4\sqrt{\omega_{max}/\nu}\,a/\pi$, which keeps the
-sum converged at all audio frequencies. The calculation now samples design
+The implementation truncates the sum at
+$N_\mathrm{modes}=\max(40,\lceil 4\sqrt{\omega_{max}/\nu}\,a/\pi\rceil)$,
+where $\omega_\mathrm{max}$ is the largest frequency in the evaluation batch.
+This is a numerical heuristic, not a demonstrated convergence bound;
+independent mode-count and frequency-grid convergence studies are needed.
+The calculation now samples design
 bands up to 20 kHz, but its predictions above 12 kHz have not been
 experimentally validated. Diffraction and coupling at the junctions are not
 included in this one-dimensional model.
@@ -52,10 +69,13 @@ approximately $c_0/(2w)$. The application
 warns when the requested band reaches this cutoff; predictions
 below the cutoff are not thereby validated.
 
-A **loss factor** $\ell$ multiplies $\mathrm{Im}(k)$ to model extra
-dissipation: FDM surface roughness ($\ell \approx 1.2$–$2$) or foam
-inserted in the channels ($\ell \approx 3$, as used by Yang et al. for
-their channels 10–16).
+A user-specified **loss factor** $\ell$ multiplies only
+$\mathrm{Im}(k)$; the real part of $k$ and $Z_c$ are left unchanged.
+The UI defaults to 1.5. This is an empirical sensitivity parameter, not a
+measured roughness or foam model; it is not guaranteed to preserve the
+physical dispersion relation. It requires calibration and independent
+validation for each construction. Extra loss does not necessarily increase
+absorption at every frequency.
 
 ## 3. Channel input impedance and array absorption
 
@@ -68,6 +88,11 @@ $$Z_\mathrm{surf} = \Big(\sum_n \frac{\phi_n}{Z_n}\Big)^{-1} + R_s Z_0,
 where $\phi_n = w^2/S$ is each square mouth's fraction of the absorber face
 area $S$ and $R_s$ is an optional thin resistive screen (normalized flow
 resistance; zero in the current designer). Thus $\phi_\mathrm{total}=Nw^2/S$.
+This area-weighted admittance assumes a common surface pressure and independent
+channels. The reflected power relation assumes a plane wave in the same medium
+and no transmitted power through the rigid backing. The returned array is not
+clipped to $[0,1]$; values outside that interval should be investigated as
+numerical or model failures, not treated as physical results.
 This ideal normal-incidence panel model does not model enclosure modes, driver
 coupling, the absorber's location or the sound field inside the enclosure.
 
@@ -77,17 +102,28 @@ coupling, the absorber's location or the sound field inside the enclosure.
 
 Resonances are log-spaced from the design cutoff $f_1$:
 
-$$f_n = f_1\,\exp\!\Big(\frac{2\varphi\,(n-1)}{N}\Big), \qquad
+$$f_n = \min\!\left(f_2,\ f_1\,\exp\!\Big(\frac{2\varphi\,(n-1)}{N}\Big)\right), \qquad
 \varphi = 0.832$$
 
-(first-order value; the exact algorithm with higher-order modes gives
-0.982). The fundamentals cover about a 5:1 ratio; the $3f$, $5f$…
-overtones of the longest channels extend the band upward
-($f_N/f_1$ up to ~14 in Yang's samples).
+This heuristic is inspired by the literature; the clamp to $f_2$ is part of
+this implementation. Odd higher-order modes may also contribute, but the
+resulting band coverage depends on the selected array and losses.
 
-Channel lengths are limited to at least three channel widths. When this
-limit increases a length above the quarter-wave target, the reported tuning
-is calculated from the resulting length and a warning is displayed.
+Channel lengths are limited to at least three channel widths:
+$L_n=\max[c_0/(4f_n)-\Delta L,3w]$. When this limit increases a length
+above the quarter-wave target, the reported nominal tuning is calculated
+from the resulting length and a warning is displayed.
+
+The active assembled-plate search tests widths 4, 6 and 8 mm in automatic
+mode, filtered by the minimum printer width, and counts 1, 2, 4, …, 256.
+Manual widths are restricted to feasible 0.5 mm increments between 1 and
+8 mm. Candidates are routed, then rescored using the actual centreline
+lengths. For band mode, the score is the arithmetic mean of absorption at
+the in-band points of a 500-point linearly spaced grid from $0.85f_1$ to
+$\min(1.15f_2,20000)$ Hz. The shallowest tested route with score at least
+0.9 wins; ties favor the higher score. Otherwise the highest-scoring
+feasible route is returned. The threshold is a sampled **mean**, not a
+guarantee that every frequency reaches 0.9.
 
 ### Custom targets
 
@@ -119,7 +155,8 @@ guaranteed. The flat-band causality estimate is not shown for this mode.
 
 ## 5. Causality limit
 
-No passive, rigidly backed absorber of thickness $d$ can beat
+Under the assumptions of the cited passive, rigidly backed panel bound, the
+thickness $d$ obeys
 
 $$d \ge d_\mathrm{min} = \frac{1}{4\pi^2}\,\frac{B_\mathrm{eff}}{B_0}
 \left|\int_0^\infty \ln\!\big(1 - A(\lambda)\big)\, d\lambda\right|$$
@@ -130,6 +167,7 @@ $$d_\mathrm{min} = \frac{|\ln(1-A)|\,(\lambda_1 - \lambda_2)}{4\pi^2}
 \cdot \frac{B_\mathrm{eff}}{B_0}, \qquad
 \frac{B_\mathrm{eff}}{B_0} \approx \frac{1}{\phi}.$$
 
+The flat-band expression assumes zero absorption outside the specified band.
 The calculator uses the illustrative assumption $B_\mathrm{eff}/B_0=1/0.8$
 for this flat-target estimate. It is not derived from the designed opening
 fraction and is not a proven minimum for the real enclosure. The layer count
@@ -145,11 +183,10 @@ tube ($r \gg \delta_v$) in a cell of radius $R_0$ this reduces to
 $$r^3 = R_0^2\,\frac{K_t}{4}\sqrt{\frac{\pi\eta}{\rho_0 f}}, \qquad
 K_t = 1 + \frac{\gamma - 1}{\sqrt{\mathrm{Pr}}} \approx 1.475,$$
 
-validated against Cai et al. (2014): predicted 4.85 mm for their
-$R_0 = 30$ mm, 400 Hz cell — exactly their published optimum. In dense
-graded arrays the mode-density argument of Yang/Sheng replaces this
-single-channel criterion; the calculator simply sweeps the channel width
-and keeps the best predicted band-average absorption.
+The historical Python prototype compares this estimate with Cai et al.
+(2014); it is not the active plate optimizer. In dense graded arrays this single-channel criterion is not sufficient.
+The current plate designer instead evaluates a bounded set of widths and
+counts, then selects using the routed-depth and sampled-score rules above.
 
 ## 7. Folding
 
@@ -182,10 +219,8 @@ their square sweeps from three CAD sections. Some small test designs have been
 checked for channel continuity and solid validity, but the sections are not
 validated for manufacture. Their mouths open into the enclosure; there is no
 separate feed. The one-dimensional acoustic model does not model the bends.
-Published folded designs show effective
-acoustic lengths within ~1–3 % of the centerline length (corner cutting
-roughly cancels the end correction); calibrate with a printed sample if
-you need exact peak placement.
+Effective acoustic length and corner effects must be determined for the
+actual geometry; cancellation of bend and end corrections is not assumed.
 
 ## References
 

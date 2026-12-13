@@ -11,9 +11,13 @@ résultats ci-dessous décrivent uniquement l'ancien prototype.
   fente, rectangulaire Stinson semi-analytique), quart d'onde avec correction
   d'extrémité et facteur de pertes, réseau parallèle + écran résistif, limite de
   causalité, règles de conception Yang/Sheng (accord log, rayon critique).
-- `validation.py` — validation contre la littérature (4/4) :
+- `validation.py` — comparaisons exploratoires avec la littérature :
   cohérence carré/circulaire, Cai 2014 (couplage critique 4,85 mm), Gao 2020
   (positions des pics ±4 %), Yang 2017 (tubes vides + mousse ×3,3, d_min causal).
+  Ce sont des comparaisons historiques approximatives, avec des hypothèses
+  propres à chaque cas, et non une validation expérimentale indépendante du
+  calculateur actuel ni de ses pièces imprimées ; voir
+  [le protocole de validation](../docs/VALIDATION.md).
 - `generator.py` — générateur paramétrique, deux modes :
   - `duct` : absorbeur en bout de conduit (type KEF MAT) ;
   - `panel` : panneau en incidence normale (supercellule répétée, type Yang).
@@ -42,17 +46,17 @@ alpha = d.absorption(freqs)   # courbe prédite
 
 ## Résultat marquant
 
-En mode `duct` (conduit Ø 14 mm, disque Ø 100 mm, 620-5000 Hz), le générateur
-converge de lui-même vers **35 canaux de 2 mm en 2 couches, ~9 mm d'épaisseur,
-α moyen 0,95** — à comparer au KEF MAT réel : 30 canaux de 2 mm, 2 couches,
-11 mm, ~95 % (tubes vides).
+En mode historique `duct` (conduit Ø 14 mm, disque Ø 100 mm, 620–5000 Hz),
+le prototype rapportait 35 canaux de 2 mm et un α moyen calculé de 0,95.
+Ce résultat idéal ne valide ni une géométrie fabriquée ni les performances
+d'un produit commercial.
 
 ## Limites connues (v1)
 
 - Repliement : une seule couche de canaux (si la piste ne suffit pas,
   augmenter D ou la largeur de canal) ; pas encore de serpentin pour le
   mode `panel` ni d'empilement multi-couches avec puits verticaux.
-- `loss_factor` (rugosité FDM) à calibrer sur impressions réelles ;
-  les canaux repliés voient leurs coins raccourcir le trajet effectif (~1-3 %).
+- `loss_factor` est un paramètre empirique à calibrer sur impressions réelles ;
+  les effets des coins sur la longueur acoustique restent à mesurer.
 - Incidence normale uniquement (pas de champ diffus).
 - Dépendances : numpy, scipy, matplotlib, shapely, trimesh, mapbox-earcut.
