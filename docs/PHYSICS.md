@@ -1,0 +1,120 @@
+# Physics
+
+This document gathers the design equations implemented by the calculator.
+Time convention: $e^{+j\omega t}$; propagating waves $e^{-j k x}$; losses
+imply $\mathrm{Im}(k) < 0$. Air at 20 °C: $\rho_0 = 1.204$ kg/m³,
+$c_0 = 343$ m/s, $\eta = 1.813\times10^{-5}$ Pa·s, $\gamma = 1.4$,
+$\mathrm{Pr} = 0.71$, $P_0 = 101325$ Pa, $Z_0 = \rho_0 c_0$.
+
+## 1. Quarter-wave resonator
+
+A rigid-backed channel of geometric length $L$ resonates at
+
+$$f_n = \frac{c_0}{4\,(L + \Delta L)}$$
+
+with the radiation end correction for a mouth of effective radius $r$
+opening into an array of surface fraction $\phi$
+(Jiménez, Groby & Romero-García 2021):
+
+$$\Delta L = 0.82\,\left(1 - 1.35\sqrt{\phi} + 0.31\,\phi^{3/2}\right) r .$$
+
+## 2. Visco-thermal losses in a square channel (Stinson 1991)
+
+For a rectangular duct of half-widths $a, b$, the complex effective
+density and bulk modulus follow from the modal solution. With
+$s_v = j\omega/\nu$ and $s_t = j\omega\,\mathrm{Pr}/\nu$
+($\nu = \eta/\rho_0$):
+
+$$F(s) = \frac{4s}{a^2 b^2} \sum_{j\ge 0} \frac{1}{\alpha_j^2\,c_j}
+\left[\frac{b^2}{2} - \frac{b}{2\sqrt{c_j}}\tanh\!\big(b\sqrt{c_j}\big)\right],
+\qquad c_j = \alpha_j^2 + s,\quad \alpha_j = \frac{(j+\tfrac12)\pi}{a}$$
+
+(the inner modal sum has been evaluated in closed form — this is exactly
+Stinson's double sum, accelerated), then
+
+$$\rho_\mathrm{eff} = \frac{\rho_0}{F(s_v)}, \qquad
+K_\mathrm{eff} = \frac{\gamma P_0}{\gamma - (\gamma-1)\,F(s_t)} .$$
+
+Wavenumber and characteristic impedance:
+$k = \omega\sqrt{\rho_\mathrm{eff}/K_\mathrm{eff}}$ (branch with
+$\mathrm{Im}\,k \le 0$), $Z_c = \sqrt{\rho_\mathrm{eff} K_\mathrm{eff}}$.
+
+The number of modes is chosen adaptively,
+$N_\mathrm{modes} \ge 4\sqrt{\omega_{max}/\nu}\,a/\pi$, which keeps the
+sum converged at all audio frequencies.
+
+A **loss factor** $\ell$ multiplies $\mathrm{Im}(k)$ to model extra
+dissipation: FDM surface roughness ($\ell \approx 1.2$–$2$) or foam
+inserted in the channels ($\ell \approx 3$, as used by Yang et al. for
+their channels 10–16).
+
+## 3. Channel input impedance and array absorption
+
+$$Z_n = -j\,Z_c \cot(k L_n) + j\omega\rho_0 \Delta L$$
+
+$$Z_\mathrm{surf} = \Big(\sum_n \frac{\phi_n}{Z_n}\Big)^{-1} + R_s Z_0,
+\qquad R = \frac{Z_\mathrm{surf} - Z_0}{Z_\mathrm{surf} + Z_0},
+\qquad \alpha = 1 - |R|^2$$
+
+where $\phi_n$ is each mouth's fraction of the reference area (the duct
+cross-section in duct mode, the panel face in panel mode) and $R_s$ an
+optional thin resistive screen (normalized flow resistance).
+
+## 4. Tuning rule (Yang / Sheng 2017)
+
+Resonances are log-spaced from the design cutoff $f_1$:
+
+$$f_n = f_1\,\exp\!\Big(\frac{2\varphi\,(n-1)}{N}\Big), \qquad
+\varphi = 0.832$$
+
+(first-order value; the exact algorithm with higher-order modes gives
+0.982). The fundamentals cover about a 5:1 ratio; the $3f$, $5f$…
+overtones of the longest channels extend the band upward
+($f_N/f_1$ up to ~14 in Yang's samples).
+
+## 5. Causality limit
+
+No passive, rigidly backed absorber of thickness $d$ can beat
+
+$$d \ge d_\mathrm{min} = \frac{1}{4\pi^2}\,\frac{B_\mathrm{eff}}{B_0}
+\left|\int_0^\infty \ln\!\big(1 - A(\lambda)\big)\, d\lambda\right|$$
+
+(Yang et al. 2017). For a flat absorption $A$ over $[f_1, f_2]$:
+
+$$d_\mathrm{min} = \frac{|\ln(1-A)|\,(\lambda_1 - \lambda_2)}{4\pi^2}
+\cdot \frac{B_\mathrm{eff}}{B_0}, \qquad
+\frac{B_\mathrm{eff}}{B_0} \approx \frac{1}{\phi}.$$
+
+Rule of thumb from Yang's measured samples:
+$d \cdot f_\mathrm{low} \approx 4400$ cm·Hz. The calculator surfaces this
+limit so impossible requests fail loudly, with an explanation, instead of
+producing a part that cannot work.
+
+## 6. Critical coupling (channel sizing)
+
+Perfect absorption at resonance requires the loss rate to equal the leak
+rate ($\mathrm{Re}\,Z = Z_0$, $\mathrm{Im}\,Z = 0$). For a single wide
+tube ($r \gg \delta_v$) in a cell of radius $R_0$ this reduces to
+
+$$r^3 = R_0^2\,\frac{K_t}{4}\sqrt{\frac{\pi\eta}{\rho_0 f}}, \qquad
+K_t = 1 + \frac{\gamma - 1}{\sqrt{\mathrm{Pr}}} \approx 1.475,$$
+
+validated against Cai et al. (2014): predicted 4.85 mm for their
+$R_0 = 30$ mm, 400 Hz cell — exactly their published optimum. In dense
+graded arrays the mode-density argument of Yang/Sheng replaces this
+single-channel criterion; the calculator simply sweeps the channel width
+and keeps the best predicted band-average absorption.
+
+## 7. Folding
+
+Channels are laid along an Archimedean spiral of pitch (width + wall)
+running from the rim to the hub. Each channel occupies an exact arc-length
+segment, closed by a partition wall, with a square mouth through the face
+plate at the segment start. Published folded designs show effective
+acoustic lengths within ~1–3 % of the centerline length (corner cutting
+roughly cancels the end correction); calibrate with a printed sample if
+you need exact peak placement.
+
+## References
+
+See README.md.

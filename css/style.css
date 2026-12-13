@@ -1,0 +1,104 @@
+:root {
+  --bg: #11151a;
+  --panel: #1a2027;
+  --ink: #e8edf2;
+  --muted: #9aa7b4;
+  --accent: #4cc2ff;
+  --warn: #ffb454;
+  --line: #2a323c;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--ink);
+  font: 15px/1.55 "Segoe UI", system-ui, sans-serif;
+}
+
+header, main, footer {
+  max-width: 940px;
+  margin: 0 auto;
+  padding: 0 20px;
+}
+
+header { padding-top: 36px; }
+h1 { margin: 0 0 6px; font-size: 1.9rem; letter-spacing: 0.3px; }
+.tagline { color: var(--muted); margin-top: 0; max-width: 72ch; }
+
+h2 { font-size: 1.15rem; margin: 0 0 14px; color: var(--accent); }
+
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 20px 22px;
+  margin: 18px 0;
+}
+
+.grid2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px;
+}
+
+.field { margin-bottom: 12px; }
+label { display: block; font-size: 0.86rem; color: var(--muted);
+        margin-bottom: 4px; }
+.hint { font-size: 0.78rem; opacity: 0.8; }
+
+input, select {
+  width: 100%;
+  background: #0d1116;
+  border: 1px solid var(--line);
+  color: var(--ink);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 0.95rem;
+}
+
+details { margin: 10px 0 16px; }
+summary { cursor: pointer; color: var(--muted); margin-bottom: 8px; }
+
+button {
+  background: var(--accent);
+  color: #06283a;
+  font-weight: 600;
+  border: none;
+  border-radius: 7px;
+  padding: 11px 22px;
+  font-size: 1rem;
+  cursor: pointer;
+}
+button:hover { filter: brightness(1.1); }
+button:disabled { opacity: 0.45; cursor: wait; }
+
+#status { color: var(--muted); min-height: 1.2em; }
+
+pre {
+  background: #0d1116;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-size: 0.88rem;
+}
+
+.warning {
+  background: rgba(255, 180, 84, 0.08);
+  border-left: 3px solid var(--warn);
+  color: var(--warn);
+  padding: 8px 12px;
+  border-radius: 0 6px 6px 0;
+  margin: 8px 0;
+  font-size: 0.88rem;
+}
+
+canvas { max-width: 100%; height: auto; display: block; margin: 10px 0; }
+
+footer {
+  color: var(--muted);
+  font-size: 0.8rem;
+  padding-bottom: 40px;
+}
