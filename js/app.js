@@ -1604,7 +1604,7 @@
                                                   "Could not load the local CAD engine.")));
         document.head.appendChild(script);
       });
-      stepResources = Promise.all([load("vendor/occt-worker.js"), load("vendor/occt-binary.js")])
+      stepResources = Promise.all([load("vendor/occt-worker.js?v=2"), load("vendor/occt-binary.js")])
         .catch((error) => { stepResources = null; throw error; });
     }
     return stepResources;

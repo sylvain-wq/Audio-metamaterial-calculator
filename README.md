@@ -187,6 +187,10 @@ It is bundled so parallel calculation also works when opening `index.html`
 directly without a local server. Changes to `js/disc-stack-spec.js`,
 `js/disc-stack-cad.js` or `js/step-worker.js` also require
 `npm run vendor:cad`.
+When publishing, increment the query-string version in `index.html` for each
+changed browser asset. The dynamically loaded CAD worker URL in `js/app.js`
+must also be versioned when `vendor/occt-worker.js` changes, so browsers do not
+mix cached code from different releases.
 
 For the automated tests (Node.js):
 
