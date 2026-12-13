@@ -2,42 +2,72 @@
 
 **Explore designs for 3D-printed broadband acoustic metamaterial absorbers in your browser.**
 
-Enter absorber face dimensions and a frequency band to explore an array of
+Enter absorber face dimensions and a frequency band or custom frequency targets to explore an array of
 quarter-wave channels opening into the air inside a loudspeaker enclosure.
 Its calculated absorption is an ideal normal-incidence panel approximation,
 not the response of the enclosure or driver. The diffusion tool is a placeholder
 for future work and does not perform a simulation.
 
-The **assembled-disc absorption prototype** is the active circular-face design
-mode. It searches a limited set of widths and channel counts, and optionally
+**[Open the calculator](https://sylvain-wq.github.io/Audio-metamaterial-calculator/)**
+
+## Recent developments
+
+- Circular, square and rectangular plate assemblies, up to 24 inches per
+  square or rectangular side, with automatic or feasibility-filtered manual channel widths.
+- Up to ten custom frequency targets with adjustable Q and bandwidth; the graph
+  distinguishes the illustrative red targets from the calculated green response.
+- Adaptive asymmetric alignment pins, depth-limited sockets, and automatic
+  omission of the rear cap when the last channel plate closes the stack.
+- Individual plate STL downloads and a cancellable ZIP export containing
+  individual STEP parts and a pin model named with the required quantity.
+
+The **assembled-plate absorption prototype** supports circular, square and
+rectangular faces. Square and rectangular sides are limited to 609.6 mm
+(24 inches), including the raised marks. The print bed needs enough additional
+clearance for the chosen slicer and printer. The prototype searches a limited set of widths and channel counts, and optionally
 rejects stacks above the entered assembly-depth limit. Isolated folded paths
-run through separately printed discs; the panel absorption curve uses their
+run through separately printed plates; the panel absorption curve uses their
 actual routed centreline lengths. If no candidate reaches the 0.9 ideal-panel
 target, the best tested candidate within the depth limit is shown instead.
 Neither this search nor the selected depth is globally optimal.
 
-Download each numbered disc individually as STL, print it flat with the
-grooves upwards, and print the final rear cap with its solid face on the bed.
-Assemble in order, flipping even-numbered channel discs around their X axis
-and flipping the cap regardless of its number. Match the raised arrows and
-numbers on the rim. Three asymmetric sockets per joint accept separate
-3 mm diameter, 4 mm long pins (not supplied or exported). The nominal socket
+Download each numbered plate individually as STL, print it flat with the
+grooves upwards, and, if a separate rear cap is present, print it with its
+solid face on the bed.
+Assemble in order, flipping even-numbered channel plates around their X axis
+and flipping the cap, if present, regardless of its number. Match the raised arrows and
+numbers on the rim. Each joint has at least three asymmetric sockets for separate
+3 mm diameter, 4 mm long pins (not supplied). The STEP ZIP includes one
+nominal pin model whose filename gives the total number to print, for example
+`pion-12-to-be-printed.step`. The nominal socket
 diameter is 3.4 mm, a 0.4 mm diametral clearance; calibrate the fit for the
-printer and PLA or PETG before producing the full stack. Front pin sockets
-and the rear cap sockets are blind, while the front still has acoustic inlet
-holes. Interior sockets pass through the discs. The cap adds at least 4 mm
-to the reported stack depth. The 3D view shows the pins at the interfaces;
-they move with the lower disc in the exploded view. Glue and seal the interfaces
+printer and PLA or PETG before producing the full stack. The number of pins
+increases with plate size to keep adjacent positions at most 100 mm apart
+along the outer contour; the interface shows the count per joint and total.
+Their asymmetric arrangement is checked against rotated and reflected fits
+within nominal clearance. Every mating face has a 2.1 mm deep blind socket,
+so a 4 mm pin is limited to 1.9–2.1 mm engagement in each side when the
+plates meet. The 0.2 mm total axial play means it is not precisely
+self-centering. Interior plates retain at least 0.6 mm between opposed sockets
+and therefore require at least 4.8 mm overall thickness; end plates and the
+cap have only one socket per pin. The front still has acoustic inlet holes.
+Socket fit, bridging over the downward-facing sockets and the thin web must be
+tested on the actual printer; the nominal dimensions are not a guarantee of
+strength or airtightness.
+When the final channel plate already has a closed rear face, the separate cap
+and its joint are omitted; otherwise a cap adds at least 4 mm to the depth.
+The 3D view shows the pins at the interfaces;
+they move with the lower plate in the exploded view. Glue and seal the interfaces
 and pin holes without obstructing the channels. Inspect all layers in the slicer, check
 printer fit and assembly tolerances, including the raised rim marks, and verify clearance and ventilation
 around the driver. Parts and airtightness have not been print-tested. The 3D
-view builds the disc CAD meshes in a worker and shows an assembled or exploded
-stack; schematic centrelines and a disc-by-disc progress indicator remain visible
+view builds the plate CAD meshes in a worker and shows an assembled or exploded
+stack; schematic centrelines and a plate-by-plate progress indicator remain visible
 while it builds. The indicated outer
-cylinder volume is not the displaced or effective acoustic volume.
+envelope volume is not the displaced or effective acoustic volume.
 The model does not include bends, layer connections, leaks or the enclosure.
 The default example uses a 220 mm face, 80–500 Hz, 1.6 mm walls, 2 mm bases,
-a 305 mm bed and no depth limit. It yields 45 discs at 444 mm total depth.
+a 305 mm bed and no depth limit. It yields 44 discs at 440 mm total depth.
 Its ideal panel absorption is not a
 predicted speaker-box response, and the outer envelope occupies considerable
 cabinet space.
@@ -64,6 +94,17 @@ bilingual French/English interface).
   results and warnings. Set the frequency band with sliders or precise
   numeric inputs. The shared logarithmic slider covers 50 Hz–20 kHz; the
   lower and upper limits can also be entered numerically.
+- **Custom peak targets**: choose the peak mode, click the graph to add up to
+  ten targets and drag their numbered markers horizontally. Frequency, Q and
+  bandwidth can also be edited with keyboard-accessible numeric fields;
+  Q = centre frequency / bandwidth in Hz. Red curves are illustrative target
+  peaks with a height of 1 and a half-height width of frequency / Q; green
+  is the calculated panel response. The red shapes are guides, not curves
+  imposed on the search. Click height is ignored. The search favors all requested
+  windows without penalizing absorption outside them; reported centre and mean
+  absorption use the routed lengths. Requested Q describes the target window,
+  not a guaranteed Q or shape of the resulting resonance. The search is
+  bounded, and real performance requires measurement.
 - **Length units**: switch dimensions and the 2D annotations between
   millimetres and inches without changing the physical design. STL coordinates
   remain millimetres regardless of the display unit.
@@ -74,14 +115,17 @@ bilingual French/English interface).
   own worker and are not accelerated by this setting.
 - **Three result views**: predicted absorption curve, 2D maze preview, and
   an **interactive 3D view** (orbit/zoom/pan) with a **construction cutaway
-  slider**. The 2D view displays either face of a selected disc using its CAD
+  slider**. The 2D view displays either face of a selected plate using its CAD
   mesh in assembled orientation, with the selection linked to STL export.
-  The 3D view defaults to the actual disc solids and their alignment pins; its
+  It shows the nominal face dimensions, selected plate or cap thickness, and
+  total assembled depth in the chosen length unit. Check raised marks in the slicer.
+  The 3D view defaults to the actual plate solids and their alignment pins; its
   view selector also offers schematic theoretical channel centrelines. A separate
-  slider separates or reassembles the discs without changing the exported STL.
+  slider separates or reassembles the plates without changing the exported STL.
 - **Enclosure absorber**: channels open directly into the enclosure.
   Their total opening fraction is `N × width² / face area`; the face can be
-  circular, up to 1,000 mm in diameter.
+  circular, up to 1,000 mm in diameter, or square or rectangular, up to
+  609.6 mm per side.
   This supports a 609.6 mm (24 inch) face, but the nominal driver diameter
   is not automatically the absorber size. Allow for cone travel and ventilation.
 - **First-principles physics**, not curve fitting:
@@ -104,15 +148,20 @@ bilingual French/English interface).
   The disc prototype tests widths of 4, 6 and 8 mm and counts from 1 to 256
   in powers of two by default. Manual mode offers only 0.5 mm increments from
   1 to 8 mm for which the current routing search finds a candidate within the
-  maximum depth and checks the minimum thickness needed for alignment pins.
+  maximum depth and checks the minimum thickness needed for blind alignment
+  sockets (4.8 mm for a plate with sockets on both sides).
   With printer constraints enabled it also checks minimum channel width and
   print-bed size, including raised marks.
   Some intermediate widths may be unavailable. These checks do not prove
   printability or acoustic performance. When constraints are
   disabled, the geometric assumptions are 0.8 mm walls and 1.2 mm plates.
-- **Disc STL export**: each numbered part is generated separately with the
-  local OpenCascade engine. Slicer inspection and physical validation remain
-  necessary; no STEP export is offered for the disc prototype.
+- **Disc exports**: download a selected numbered plate as STL, or download a
+  compressed ZIP containing one STEP file per plate (including the cap when
+  present) and one nominal 3 × 4 mm pin model. Plate STEP files have the
+  same print orientation as their STL counterparts; duplicate the pin model
+  for the total number stated in its filename. The local OpenCascade worker reports
+  progress and can be cancelled. Geometry is not sent to a service. Inspect
+  the parts in CAD and the slicer; physical validation remains necessary.
 
 ## Quick start
 
@@ -131,10 +180,13 @@ npm run vendor:cad
 ```
 
 After changing `js/engine.js`, `js/generator.js`, `js/stacked-routing.js`,
-`js/monolith-optimizer.js`, `js/disc-stack-routing.js` or `js/design-worker.js`, regenerate the local
+`js/monolith-optimizer.js`, `js/disc-stack-spec.js`, `js/disc-stack-routing.js`
+or `js/design-worker.js`, regenerate the local
 optimization worker with `npm run vendor:design`.
 It is bundled so parallel calculation also works when opening `index.html`
-directly without a local server.
+directly without a local server. Changes to `js/disc-stack-spec.js`,
+`js/disc-stack-cad.js` or `js/step-worker.js` also require
+`npm run vendor:cad`.
 
 For the automated tests (Node.js):
 
@@ -150,7 +202,7 @@ node test/test_stacked_solid.js # small experimental monolithic CAD sample
 node test/test_monolith_optimizer.js # bounded depth/absorption search
 node test/test_disc_stack_routing.js # disc paths, depth and manual width constraints
 node test/test_disc_stack_cad.js # disc solids, alignment pins and channel clearance
-node test/test_disc_face_preview.js # worker face meshes and assembly transforms
+node test/test_disc_face_preview.js # worker previews and STEP ZIP protocol
 node test/test_disc_face_view.js # front/rear projection and depth shading
 node test/test_step.js     # STEP guards, solids, volumes and round-trip (npm install required)
 ```
@@ -199,7 +251,7 @@ against enclosure measurements.
    medium (critical coupling) and `α = 1 − |R|²` is predicted.
 5. A flat-target causal estimate is computed for the ideal panel under
    an assumed effective bulk modulus; it is not an enclosure simulation.
-6. Each channel is folded across separately printed discs within an isolated
+6. Each channel is folded across separately printed plates within an isolated
    footprint. Acoustic calculations use the routed centreline length.
 
 See `docs/PHYSICS.md` for the full equations and references.
@@ -213,6 +265,7 @@ css/mouse.css         a small secret, borrowed from the JMLC calculator
 js/engine.js          complex arithmetic + visco-thermal physics
 js/generator.js       face-based enclosure absorber designer
 js/design-worker.js   local acoustic optimization worker
+js/disc-stack-spec.js shared pin and socket dimensions
 js/disc-stack-routing.js disc-stack paths and bounded candidate search
 js/disc-stack-cad.js  individual disc solids, pin sockets and rim marks
 js/disc-face-view.js  front/rear projections of selected disc meshes
@@ -244,23 +297,27 @@ python/               historical research prototype (not the current optimizer)
 - Print roughness is not a defect here: it adds acoustic resistance.
   Start with the default loss factor 1.5 and calibrate against your
   printer with measurements if you can.
-- The current interface exports individual discs as STL, including one rear
-  cap; the three alignment pins per joint must be made separately. Inspect
-  each disc's grooves and openings in the slicer before printing.
+- The current interface exports individual plates as STL, including a rear
+  cap when needed, and all parts as separate STEP files in a ZIP. The pin
+  model represents one of the identical alignment pins, which must be made
+  separately in the indicated quantity. Inspect
+  each plate's grooves and openings in the slicer before printing.
 - The retained legacy STEP and three-section exporters are not available in
   the current interface.
 - `occt-wasm` and its bundled OpenCascade carry the licenses and source notices
   included under `vendor/occt-*`; OpenCascade is LGPL-2.1-only with the
   OCCT exception.
+- ZIP compression uses `fflate`; its MIT license is included in
+  `vendor/fflate-LICENSE.txt`.
 
 ## Roadmap
 
-- Print and leak-test the disc assembly, then measure its acoustic response.
+- Print and leak-test the plate assembly, then measure its acoustic response.
 - Model and measure bends, inter-disc transitions and enclosure coupling.
 - Develop the diffusion tool and validate its physical model.
 - Oblique-incidence / diffuse-field predictions.
 - A measurement guide (DIY impedance tube, ISO 10534-2).
-- Integration into [audioatrium.com](https://audioatrium.com).
+- Expand the existing project-card integration on [audioatrium.com](https://audioatrium.com).
 
 ## References
 

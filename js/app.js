@@ -13,6 +13,7 @@
   let viewerReady = false;
   let stepWorker = null;
   let stepBusy = false;
+  let stepOperation = null;
   let stepGeneration = 0;
   let stepResources = null;
   let routingWorker = null;
@@ -28,6 +29,10 @@
   let manualWidths = [];
   let manualWidthsKey = null;
   let manualWidthStatus = "pending";
+  const peaks = [];
+  const peakRowOwners = new WeakMap();
+  let draggedPeak = null;
+  let chartCache = null;
   const lengthIds = ["discD", "faceWidth", "faceHeight",
                      "minch", "wall", "plate", "bed", "stack_depth"];
   const lengthFields = MMCUnits.createLengthFields(
@@ -35,6 +40,9 @@
   const lengthUnit = () => document.querySelector('input[name="length_unit"]:checked').value;
   const lastInputValues = {};
   const unitLabel = () => lengthUnit() === "mm" ? "mm" : tr("po", "in");
+  const noDiscStackCandidate = () => tr(
+    "Aucun trajet testé ne respecte les contraintes de surface, de profondeur et d'épaisseur des plaques pour les logements borgnes.",
+    "No tested path meets the face, depth and plate thickness constraints for blind sockets.");
   function length(value, mmDigits = 1) {
     return lengthUnit() === "mm"
       ? (value * 1000).toFixed(mmDigits) + " mm"
@@ -127,6 +135,9 @@
     belowTarget: (w) => tr(
       `Absorption moyenne idéale du panneau ${w.score.toFixed(2)} sous la cible ${w.target.toFixed(2)} ; ce calcul ne modélise pas le caisson.`,
       `Ideal mean panel absorption ${w.score.toFixed(2)} is below the target ${w.target.toFixed(2)}; this calculation does not model the enclosure.`),
+    peakBelowTarget: (w) => tr(
+      `La plus faible moyenne échantillonnée dans les zones demandées (${w.score.toFixed(2)}) est sous la cible de recherche ${w.target.toFixed(2)}. Les pics et leur Q ne sont pas garantis.`,
+      `The lowest sampled mean in the requested regions (${w.score.toFixed(2)}) is below the search target ${w.target.toFixed(2)}. Peak shapes and Q are not guaranteed.`),
     trackOverflow: (w) => tr(
       `Dans l'aperçu spiralé 2D, les canaux (${longLength(w.needed)} avec cloisons) dépassent la piste disponible (${longLength(w.track)}).`,
       `In the 2D spiral preview, channels (${longLength(w.needed)} incl. walls) exceed the available track (${longLength(w.track)}).`),
@@ -149,8 +160,8 @@
       "Aucun candidat testé n'atteint la cible : le meilleur candidat acoustique parmi les trajets calculés est affiché.",
       "No tested candidate reaches the target: the best acoustic candidate among the calculated paths is shown."),
     discStackPreview: () => tr(
-      "Disques expérimentaux : vérifiez chaque STL dans le trancheur et testez l'étanchéité. Le modèle ignore les coudes, les jonctions et le caisson. Le dégagement et la ventilation du haut-parleur restent à vérifier.",
-      "Experimental discs: inspect each STL in the slicer and test for leaks. The model omits bends, junctions and the enclosure. Driver clearance and ventilation must be checked."),
+      "Plaques expérimentales : vérifiez chaque STL dans le trancheur et testez l'étanchéité. Le modèle ignore les coudes, les jonctions et le caisson. Le dégagement et la ventilation du haut-parleur restent à vérifier.",
+      "Experimental plates: inspect each STL in the slicer and test for leaks. The model omits bends, junctions and the enclosure. Driver clearance and ventilation must be checked."),
   };
 
   /* ------------------------------------------------------------------ */
@@ -159,8 +170,103 @@
   const INPUT_IDS = ["shape", "f1", "f2", "discD", "faceWidth", "faceHeight", "loss",
                      "minch", "wall", "plate", "bed", "stack_depth"];
   const FREQ_MIN = 50, FREQ_MAX = 20000, SLIDER_STEPS = 1000;
+  const peakMode = () => document.querySelector('input[name="target_mode"]:checked').value === "peaks";
   const toSlider = (f) => SLIDER_STEPS * Math.log(f / FREQ_MIN) / Math.log(FREQ_MAX / FREQ_MIN);
   const toFrequency = (v) => Math.round(FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, v / SLIDER_STEPS));
+  function renderPeakControls() {
+    const list = $("peaks_list");
+    const invalidValues = new Map();
+    for (const row of list.children) {
+      const inputs = Array.from(row.querySelectorAll("input"));
+      const invalid = inputs.map((input) =>
+        input.value === "" || !input.validity.valid ? input.value : null);
+      if (invalid.some((value) => value !== null)) invalidValues.set(peakRowOwners.get(row), invalid);
+    }
+    list.replaceChildren();
+    peaks.forEach((peak, index) => {
+      const row = document.createElement("div");
+      row.className = "peak-row";
+      peakRowOwners.set(row, peak);
+      const title = document.createElement("strong");
+      title.textContent = tr(`Pic ${index + 1}`, `Peak ${index + 1}`);
+      row.appendChild(title);
+      const fields = {};
+      function addField(key, label, value, min, max) {
+        const wrapper = document.createElement("label");
+        wrapper.textContent = label;
+        const input = document.createElement("input");
+        input.type = "number";
+        input.step = "any";
+        input.required = true;
+        input.min = min;
+        input.max = max;
+        input.value = value;
+        input.setAttribute("aria-label", title.textContent + " — " + label);
+        wrapper.appendChild(input);
+        row.appendChild(wrapper);
+        fields[key] = input;
+      }
+      addField("frequency", tr("Fréquence (Hz)", "Frequency (Hz)"), peak.frequency, FREQ_MIN, FREQ_MAX);
+      addField("q", "Q", peak.q, 0.5, 50);
+      addField("bandwidth", tr("Largeur (Hz)", "Bandwidth (Hz)"),
+        peak.frequency / peak.q, peak.frequency / 50, peak.frequency / 0.5);
+      const invalid = invalidValues.get(peak);
+      if (invalid) {
+        ["frequency", "q", "bandwidth"].forEach((key, i) => {
+          if (invalid[i] !== null) fields[key].value = invalid[i];
+        });
+      }
+      for (const key of ["frequency", "q", "bandwidth"]) {
+        fields[key].addEventListener("input", () => {
+          const input = fields[key];
+          if (input.value !== "" && input.validity.valid) {
+            if (key === "frequency") peak.frequency = input.valueAsNumber;
+            if (key === "q") peak.q = input.valueAsNumber;
+            if (key === "bandwidth") peak.q = Math.max(0.5, Math.min(50, peak.frequency / input.valueAsNumber));
+            fields.bandwidth.min = peak.frequency / 50;
+            fields.bandwidth.max = peak.frequency / 0.5;
+            if (key !== "bandwidth") fields.bandwidth.value = peak.frequency / peak.q;
+            if (key === "bandwidth") fields.q.value = peak.q;
+          }
+          scheduleUpdate();
+        });
+      }
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = tr("Supprimer", "Remove");
+      remove.setAttribute("aria-label", tr(`Supprimer le pic ${index + 1}`, `Remove peak ${index + 1}`));
+      remove.addEventListener("click", () => {
+        peaks.splice(index, 1);
+        renderPeakControls();
+        scheduleUpdate();
+      });
+      row.appendChild(remove);
+      list.appendChild(row);
+    });
+    $("add_peak").disabled = peaks.length >= 10;
+  }
+  function addPeak(frequency) {
+    if (peaks.length >= 10) {
+      $("status").textContent = tr("Maximum de 10 pics atteint.", "Maximum of 10 peaks reached.");
+      return;
+    }
+    peaks.push({ frequency, q: 4 });
+    renderPeakControls();
+    scheduleUpdate();
+  }
+  $("add_peak").addEventListener("click", () =>
+    addPeak(peaks.length ? Math.min(FREQ_MAX, Math.round(peaks[peaks.length - 1].frequency * 1.5)) : 1000));
+  for (const radio of document.querySelectorAll('input[name="target_mode"]')) {
+    radio.addEventListener("change", () => {
+      $("band_controls").hidden = peakMode();
+      $("peak_controls").hidden = !peakMode();
+      $("peak_chart_note").hidden = !peakMode();
+      $("chart").classList.toggle("peak-editing", peakMode());
+      if (peakMode()) document.querySelector('[data-tab="tab_curve"]').click();
+      renderPeakControls();
+      scheduleUpdate();
+    });
+  }
   function syncFrequencyBand() {
     for (const id of ["f1", "f2"]) {
       const number = $(id), slider = $(id + "_slider");
@@ -295,9 +401,8 @@
               if (++completed === count) {
                 const merged = MMC.mergeMonolithResults(results, options.ATarget === undefined ? 0.9 : options.ATarget);
                 const candidate = merged.best || merged.bestAttempt;
-                if (!candidate) finish(new Error(discStack && options.maxStackDepth
-                  ? tr("Aucun trajet testé ne respecte la surface et la profondeur maximale.",
-                       "No tested path meets the face and maximum depth constraints.")
+                if (!candidate) finish(new Error(discStack
+                  ? noDiscStackCandidate()
                   : "No channel configuration fits the absorber face."));
                 else {
                   MMC.restoreDesign(candidate.design, options.air);
@@ -362,22 +467,40 @@
     $("route3d_note").hidden = true;
     $("single_channel_field").hidden = true;
     drawMaze(null);
-    const chart = $("chart");
-    chart.getContext("2d").clearRect(0, 0, chart.width, chart.height);
+    if (peakMode()) drawChart(null);
+    else {
+      const chart = $("chart");
+      chart.getContext("2d").clearRect(0, 0, chart.width, chart.height);
+    }
     if (stepBusy) {
+      const cancelled = stepOperation;
       stepGeneration++;
       if (stepWorker) stepWorker.terminate();
       stepWorker = null;
       stepBusy = false;
-      $("step_note").textContent = tr("Export STEP annulé : paramètres modifiés.",
-                                      "STEP export cancelled: parameters changed.");
+      stepOperation = null;
+      if (cancelled === "disc-step") {
+        $("disc_step_note").textContent = tr("Export STEP annulé : paramètres modifiés.",
+                                            "STEP export cancelled: parameters changed.");
+      } else if (cancelled === "disc-stl") {
+        $("disc_note").textContent = tr("Export STL annulé : paramètres modifiés.",
+                                       "STL export cancelled: parameters changed.");
+      } else {
+        $("step_note").textContent = tr("Export STEP annulé : paramètres modifiés.",
+                                        "STEP export cancelled: parameters changed.");
+      }
     } else {
       $("step_note").textContent = "";
+      $("disc_step_note").textContent = "";
     }
+    $("disc_step_progress").hidden = true;
+    $("discStepCancel").hidden = true;
     $("stlBtn").disabled = true;
     $("stepBtn").disabled = true;
     $("discBtn").disabled = true;
+    $("discStepBtn").disabled = true;
     $("disc_export").hidden = false;
+    $("disc_pin_count").textContent = "";
     $("status").textContent = tr("Calcul en cours…", "Computing…");
     debounceTimer = setTimeout(runDesign, 450);
   }
@@ -441,6 +564,22 @@
   async function runDesign() {
     const generation = designGeneration;
     try {
+      if (peakMode() && !peaks.length) {
+        designPending = false;
+        if (manualWidthMode()) {
+          manualWidthStatus = "unavailable";
+          updateChannelWidthControl();
+        }
+        updateDiscProgress();
+        $("status").textContent = tr("Ajoutez au moins un pic sur le graphique ou avec le bouton.",
+                                     "Add at least one peak on the graph or with the button.");
+        return;
+      }
+      if (peakMode() && Array.from($("peaks_list").querySelectorAll("input")).some(
+        (input) => input.value === "" || !input.validity.valid)) {
+        throw new Error(tr("Vérifiez les fréquences, Q et largeurs des pics.",
+                           "Check the peak frequencies, Q values and bandwidths."));
+      }
       const shape = $("shape").value;
       const dimensions = shape === "circle" ? ["discD"] :
         shape === "square" ? ["faceWidth"] : ["faceWidth", "faceHeight"];
@@ -459,6 +598,7 @@
         lossFactor: +$("loss").value,
         enforcePrinterConstraints: $("printer_enabled").checked,
       };
+      if (peakMode()) opt.peaks = peaks.map((peak) => ({ ...peak }));
       if (opt.enforcePrinterConstraints) {
         if (!["minch", "wall", "plate", "bed"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
           throw new Error(tr("Les contraintes d'impression doivent respecter les limites indiquées.",
@@ -470,11 +610,11 @@
         throw new Error(tr("Le facteur de pertes doit respecter les limites indiquées.",
                            "Loss factor must be within the specified limits."));
       }
-      if (!["f1", "f2"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
+      if (!peakMode() && !["f1", "f2"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
         throw new Error(tr("Les fréquences doivent respecter les limites indiquées.",
                            "Frequencies must be within the specified limits."));
       }
-      if (!(opt.f1 > 0) || !(opt.f2 > opt.f1 * 1.1)) {
+      if (!peakMode() && (!(opt.f1 > 0) || !(opt.f2 > opt.f1 * 1.1))) {
         throw new Error(tr("f2 doit être nettement supérieure à f1.",
                            "f2 must be well above f1."));
       }
@@ -482,7 +622,6 @@
       const monolith = false;
       const discStack = true;
       if (discStack) {
-        if (shape !== "circle") throw new Error(tr("Les disques assemblés exigent une face circulaire.", "Assembled discs require a circular face."));
         if ($("stack_depth").value === "" || !$("stack_depth").validity.valid) {
           throw new Error(tr("La profondeur maximale est invalide.", "Maximum depth is invalid."));
         }
@@ -498,8 +637,8 @@
         }
         if (!manualWidths.length) {
           throw new Error(tr(
-            "Aucune largeur testée ne respecte les paramètres de routage, la profondeur et le plateau.",
-            "No tested width meets the routing, depth and print bed constraints."));
+            "Aucune largeur testée ne respecte le routage, la profondeur, le plateau et l'épaisseur des plaques pour les logements borgnes.",
+            "No tested width meets the routing, depth, print bed and plate thickness constraints for blind sockets."));
         }
         const desired = manualWidth === null ? 0.004 : manualWidth;
         manualWidth = manualWidths.reduce((best, width) =>
@@ -515,9 +654,7 @@
         } catch (error) {
           if (generation !== designGeneration) return;
           if (error.message === "No channel configuration fits the absorber face." ||
-              (discStack && error.message === tr(
-                "Aucun trajet testé ne respecte la surface et la profondeur maximale.",
-                "No tested path meets the face and maximum depth constraints."))) throw error;
+              (discStack && error.message === noDiscStackCandidate())) throw error;
           throw new Error(tr("Calcul parallèle impossible ; désactivez-le pour réessayer : ",
                              "Parallel calculation failed; disable it to retry: ") + error.message);
         }
@@ -527,9 +664,8 @@
             ? MMC.optimizeDiscStack(opt, MMC.monolithWidths(opt), MMC.MONOLITH_COUNTS)
             : MMC.optimizeMonolith(opt, MMC.monolithWidths(opt), MMC.MONOLITH_COUNTS);
           const chosen = result.best || result.bestAttempt;
-          if (!chosen) throw new Error(discStack && opt.maxStackDepth
-            ? tr("Aucun trajet testé ne respecte la surface et la profondeur maximale.",
-                 "No tested path meets the face and maximum depth constraints.")
+          if (!chosen) throw new Error(discStack
+            ? noDiscStackCandidate()
             : "No channel configuration fits the absorber face.");
           candidate = { ...chosen, feasible: result.feasible };
         } else {
@@ -566,6 +702,7 @@
           $("disc_view_index").max = currentRouting.discCount;
           $("disc_view_index").value = 1;
           $("discBtn").disabled = false;
+          $("discStepBtn").disabled = false;
           $("disc_note").textContent = "";
         }
       } else {
@@ -609,12 +746,16 @@
       $("stlBtn").disabled = true;
       $("stepBtn").disabled = true;
       $("discBtn").disabled = true;
+      $("discStepBtn").disabled = true;
       if (viewerReady) MMC.viewer3d.clearPart();
       $("summary").hidden = true;
       $("warnings").innerHTML = "";
       drawMaze(null);
-      const chart = $("chart");
-      chart.getContext("2d").clearRect(0, 0, chart.width, chart.height);
+      if (peakMode()) drawChart(null);
+      else {
+        const chart = $("chart");
+        chart.getContext("2d").clearRect(0, 0, chart.width, chart.height);
+      }
       let message = e.message;
       if (message === "Face too small or too elongated for the spiral.") {
         message = tr("La face est trop petite ou trop allongée pour la spirale.",
@@ -629,6 +770,13 @@
 
   function renderResults() {
     if (!currentDesign) return;
+    if (currentDiscStack) {
+      const count = MMC.discStackPins(currentDesign.faceWidth, currentDesign.faceHeight, currentDesign.shape).length;
+      const total = count * (currentRouting.discCount - 1);
+      $("disc_pin_count").textContent = tr(
+        `${count} pions par jonction, ${total} au total ; espacement maximal sur le contour : 100 mm.`,
+        `${count} pins per joint, ${total} total; maximum spacing along the perimeter: 100 mm.`);
+    }
     showSummary(currentDesign);
     showWarnings(currentDesign.uiWarnings || []);
     drawChart(currentDesign);
@@ -650,8 +798,8 @@
         : (d.shape === "square" ? tr("carré ", "square ") : tr("rectangle ", "rectangle ")) +
           (lengthUnit() === "mm" ? (d.faceWidth * 1000).toFixed(1) : (d.faceWidth / 0.0254).toFixed(4)) +
           " × " + length(d.faceHeight)),
-      tr("Bande            : ", "Band             : ") +
-      `${d.f1.toFixed(0)} – ${d.f2.toFixed(0)} Hz`,
+      d.peaks ? tr("Objectif         : pics personnalisés", "Objective        : custom peaks") :
+        tr("Bande            : ", "Band             : ") + `${d.f1.toFixed(0)} – ${d.f2.toFixed(0)} Hz`,
       tr("Canaux           : ", "Channels         : ") +
       `${L.length} × ${length(d.channelWidth)}` +
       tr(" (carrés, φ = ", " (square, φ = ") + d.phiTotal.toFixed(2) + ")",
@@ -664,28 +812,41 @@
       `${d.frequencies[d.frequencies.length - 1].toFixed(0)} Hz` +
       (currentDiscStack ? tr(" (fondamentaux approximatifs)", " (approximate fundamentals)") :
         tr(" (fondamentaux, espacement log)", " (fundamentals, log-spaced)")),
-      tr("Borne théorique (incidence normale) : ", "Theoretical bound (normal incidence) : ") +
-      length(d.dMinCausal) +
-      tr(" minimum pour une absorption plate",
-         " minimum for flat absorption"),
+      d.peaks ? "" : tr("Borne théorique (incidence normale) : ", "Theoretical bound (normal incidence) : ") +
+        length(d.dMinCausal) +
+        tr(" minimum pour une absorption plate", " minimum for flat absorption"),
       currentMonolith
-        ? (currentDiscStack ? tr("Disques assemblés : ", "Assembled discs: ") :
+        ? (currentDiscStack ? (d.shape === "circle" ? tr("Disques assemblés : ", "Assembled discs: ") :
+          tr("Plaques assemblées : ", "Assembled plates: ")) :
           tr("Monobloc expérimental : ", "Experimental monolith: ")) +
           length(currentRouting.totalHeight) +
           tr(" de profondeur, ", " deep, ") + (currentDiscStack ? currentRouting.discCount : currentRouting.layerCount) +
-          (currentDiscStack ? tr(" disques", " discs") : tr(" niveaux de trajet", " path levels"))
+          (currentDiscStack ? (d.shape === "circle" ? tr(" disques", " discs") :
+            tr(" plaques", " plates")) : tr(" niveaux de trajet", " path levels"))
         : (d.nLayers > 1
           ? tr("Estimation du modèle (hors trajet 3D) : ", "Model estimate (not the 3D path) : ")
           : tr("Pièce estimée    : ", "Estimated part   : ")) +
           d.nLayers + tr(" couche(s), ~", " layer(s), ~") +
           length(d.thickness) + tr(" d'épaisseur", " thick"),
-      tr("α moyen idéal du panneau : ", "Ideal mean panel α : ") +
-      d.score.toFixed(3) + tr(" sur la bande", " over the band"),
-    ];
+      d.peaks
+        ? tr("Plus faible α moyen échantillonné des zones : ", "Lowest sampled mean α among target regions: ") + d.score.toFixed(3)
+        : tr("α moyen idéal du panneau : ", "Ideal mean panel α : ") +
+          d.score.toFixed(3) + tr(" sur la bande", " over the band"),
+    ].filter(Boolean);
+    if (d.peaks) {
+      d.peakResults.forEach((peak, i) => lines.push(
+        tr(`Pic ${i + 1} demandé : `, `Requested peak ${i + 1}: `) +
+        `${peak.frequency.toFixed(1)} Hz, Q ${peak.q.toFixed(2)}, Δf ${peak.bandwidth.toFixed(1)} Hz` +
+        tr(" ; α calculé au centre / moyen échantillonné : ", "; calculated centre / sampled mean α: ") +
+        `${peak.centerAbsorption.toFixed(3)} / ${peak.meanAbsorption.toFixed(3)}`));
+    }
     if (currentDiscStack) {
-      const litres = Math.PI * (d.D / 2) ** 2 * currentRouting.totalHeight * 1000;
+      const area = d.shape === "circle" ? Math.PI * (d.D / 2) ** 2 : d.faceWidth * d.faceHeight;
+      const litres = area * currentRouting.totalHeight * 1000;
       lines.push(tr("Volume enveloppe : ", "Envelope volume: ") + litres.toFixed(2) +
-        tr(" L (cylindre extérieur, non corrigé des canaux)", " L (outer cylinder, channels not subtracted)"));
+        (d.shape === "circle"
+          ? tr(" L (cylindre extérieur, non corrigé des canaux)", " L (outer cylinder, channels not subtracted)")
+          : tr(" L (pavé extérieur, non corrigé des canaux)", " L (outer box, channels not subtracted)")));
     }
     $("summary").textContent = lines.join("\n");
     $("summary").hidden = false;
@@ -710,20 +871,31 @@
     ctx.fillStyle = "#0c0e0d";
     ctx.fillRect(0, 0, W, H);
 
-    const fMin = Math.max(d.f1 * 0.4, 50);
-    const fMax = Math.min(d.f2 * 1.6, d.f2 > 12000 ? 20000 : 12000);
-    const n = 400;
+    const fMin = peakMode() ? FREQ_MIN : Math.max(d.f1 * 0.4, 50);
+    const fMax = peakMode() ? FREQ_MAX : Math.min(d.f2 * 1.6, d.f2 > 12000 ? 20000 : 12000);
+    const n = peakMode() ? 1600 : 400;
     const freqs = [];
     for (let i = 0; i < n; i++) {
       freqs.push(fMin * Math.pow(fMax / fMin, i / (n - 1)));
     }
-    const alpha = d.absorption(freqs);
+    if (d && (!chartCache || chartCache.design !== d || chartCache.fMin !== fMin ||
+        chartCache.fMax !== fMax || chartCache.n !== n)) {
+      chartCache = { design: d, fMin, fMax, n, alpha: d.absorption(freqs) };
+    }
+    const alpha = d ? chartCache.alpha : null;
     const X = (f) => mL + (Math.log(f / fMin) / Math.log(fMax / fMin)) *
       (W - mL - mR);
     const Y = (a) => mT + (1 - a) * (H - mT - mB);
 
-    ctx.fillStyle = "rgba(165, 207, 45, 0.07)";
-    ctx.fillRect(X(d.f1), mT, X(d.f2) - X(d.f1), H - mT - mB);
+    if (peakMode()) {
+      ctx.fillStyle = "rgba(255, 90, 90, 0.08)";
+      for (const band of peaks.length ? MMC.peakBands(peaks) : []) {
+        ctx.fillRect(X(band.low), mT, X(band.high) - X(band.low), H - mT - mB);
+      }
+    } else {
+      ctx.fillStyle = "rgba(165, 207, 45, 0.07)";
+      ctx.fillRect(X(d.f1), mT, X(d.f2) - X(d.f1), H - mT - mB);
+    }
 
     ctx.strokeStyle = "#343a34";
     ctx.fillStyle = "#a7ada5";
@@ -750,16 +922,92 @@
     ctx.fillText(tr("absorption α", "absorption α"), 0, 0);
     ctx.restore();
 
-    ctx.strokeStyle = "#a5cf2d";
-    ctx.lineWidth = 2;
-    ctx.beginPath();
-    for (let i = 0; i < n; i++) {
-      const x = X(freqs[i]), y = Y(Math.max(alpha[i], 0));
-      if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    if (peakMode() && peaks.length) {
+      const targetFreqs = freqs.concat(peaks.map((peak) => peak.frequency)).sort((a, b) => a - b);
+      ctx.strokeStyle = "#ff5a5a";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([8, 4]);
+      ctx.beginPath();
+      targetFreqs.forEach((f, i) => {
+        const target = Math.max(...peaks.map((peak) => {
+          const ratio = f / peak.frequency;
+          return 1 / (1 + (peak.q * (ratio - 1 / ratio)) ** 2);
+        }));
+        if (i === 0) ctx.moveTo(X(f), Y(target)); else ctx.lineTo(X(f), Y(target));
+      });
+      ctx.stroke();
+      ctx.setLineDash([]);
     }
-    ctx.stroke();
+
+    if (alpha) {
+      ctx.strokeStyle = "#a5cf2d";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      for (let i = 0; i < n; i++) {
+        const x = X(freqs[i]), y = Y(Math.max(alpha[i], 0));
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      }
+      ctx.stroke();
+    }
     ctx.lineWidth = 1;
+    if (peakMode()) {
+      ctx.fillStyle = "#ff5a5a";
+      ctx.strokeStyle = "#ff5a5a";
+      peaks.forEach((peak, i) => {
+        const x = X(peak.frequency);
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        ctx.moveTo(x, mT + 16); ctx.lineTo(x, H - mB); ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.beginPath();
+        ctx.arc(x, mT + 8, 7, 0, 2 * Math.PI);
+        ctx.fill();
+        ctx.fillStyle = "#151515";
+        ctx.font = "bold 9px Arial";
+        ctx.fillText(String(i + 1), x, mT + 11);
+        ctx.fillStyle = "#ff5a5a";
+      });
+    }
   }
+
+  function chartPointerPosition(event) {
+    const canvas = $("chart"), rect = canvas.getBoundingClientRect();
+    return { x: (event.clientX - rect.left) * canvas.width / rect.width,
+      y: (event.clientY - rect.top) * canvas.height / rect.height };
+  }
+  function chartFrequency(x) {
+    const canvas = $("chart"), fraction = Math.max(0, Math.min(1, (x - 56) / (canvas.width - 72)));
+    return Math.round(FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, fraction));
+  }
+  $("chart").addEventListener("pointerdown", (event) => {
+    if (!peakMode() || event.button !== 0) return;
+    const canvas = $("chart"), point = chartPointerPosition(event);
+    if (point.x < 56 || point.x > canvas.width - 16 || point.y < 14 || point.y > canvas.height - 44) return;
+    const index = peaks.findIndex((peak) => {
+      const x = 56 + Math.log(peak.frequency / FREQ_MIN) / Math.log(FREQ_MAX / FREQ_MIN) * (canvas.width - 72);
+      return Math.hypot(point.x - x, point.y - 22) <= 14;
+    });
+    if (index >= 0) {
+      draggedPeak = { index, pointerId: event.pointerId };
+      canvas.setPointerCapture(event.pointerId);
+    } else {
+      addPeak(chartFrequency(point.x));
+    }
+    event.preventDefault();
+  });
+  $("chart").addEventListener("pointermove", (event) => {
+    if (!draggedPeak || draggedPeak.pointerId !== event.pointerId) return;
+    peaks[draggedPeak.index].frequency = chartFrequency(chartPointerPosition(event).x);
+    renderPeakControls();
+    drawChart(currentDesign);
+  });
+  function finishPeakDrag(event) {
+    if (!draggedPeak || draggedPeak.pointerId !== event.pointerId) return;
+    draggedPeak = null;
+    scheduleUpdate();
+  }
+  $("chart").addEventListener("pointerup", finishPeakDrag);
+  $("chart").addEventListener("pointercancel", finishPeakDrag);
 
   function clearDiscView() {
     discViewGeneration++;
@@ -775,9 +1023,24 @@
     if (input.value === "" || !input.validity.valid || !Number.isInteger(index) ||
         index < 0 || index >= currentRouting.discCount) {
       clearDiscView();
-      $("mazeInfo").textContent = tr("Numéro de disque invalide.", "Invalid disc number.");
+      $("disc_dimensions").hidden = true;
+      $("mazeInfo").textContent = tr("Numéro de plaque invalide.", "Invalid plate number.");
       return;
     }
+    const cap = index === currentRouting.layerCount;
+    const faceDimensions = currentDesign.shape === "circle"
+      ? tr("Diamètre nominal : ", "Nominal diameter: ") + length(currentDesign.D)
+      : tr("Face nominale : ", "Nominal face: ") +
+        length(currentDesign.faceWidth) + " × " + length(currentDesign.faceHeight);
+    $("disc_dimensions").textContent = [
+      faceDimensions,
+      (cap ? tr("Épaisseur du couvercle : ", "Cap thickness: ") :
+        tr("Épaisseur de la plaque : ", "Plate thickness: ")) +
+        length(cap ? currentRouting.capThickness : currentRouting.width + currentRouting.plate),
+      tr("Profondeur assemblée : ", "Assembled depth: ") + length(currentRouting.totalHeight),
+      tr("Vérifiez les repères en relief au tranchage.", "Check raised marks in the slicer."),
+    ].join("\n");
+    $("disc_dimensions").hidden = false;
     if (!$("tab_maze").classList.contains("active")) return;
     const cached = routingSolids && routingSolids.meshes && routingSolids.meshes[index];
     if (cached && (!discViewState || discViewState.mesh !== cached)) {
@@ -790,9 +1053,9 @@
       startDiscFace(index);
     }
     if (discViewState.loading) {
-      $("mazeInfo").textContent = tr("Construction CAO du disque en cours…", "Building the disc CAD view…");
+      $("mazeInfo").textContent = tr("Construction CAO de la plaque en cours…", "Building the plate CAD view…");
     } else if (discViewState.error) {
-      $("mazeInfo").textContent = tr("Échec de la vue du disque : ", "Disc view failed: ") + discViewState.error;
+      $("mazeInfo").textContent = tr("Échec de la vue de la plaque : ", "Plate view failed: ") + discViewState.error;
     } else {
       try {
         MMC.discFaceView.show($("disc_face_canvas"), discViewState.mesh, currentDesign.D, $("disc_view_face").value);
@@ -802,14 +1065,15 @@
       } catch (error) {
         clearDiscView();
         discViewState = { index, error: error.message || String(error) };
-        $("mazeInfo").textContent = tr("Échec de la vue du disque : ", "Disc view failed: ") + discViewState.error;
+        $("mazeInfo").textContent = tr("Échec de la vue de la plaque : ", "Plate view failed: ") + discViewState.error;
       }
     }
   }
 
   async function startDiscFace(index) {
     const generation = discViewGeneration;
-    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth };
+    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth,
+      faceHeight: currentDesign.faceHeight };
     const routing = currentRouting;
     try {
       await loadStepResources();
@@ -1036,8 +1300,8 @@
     $("disc_progress").max = total;
     $("disc_progress").value = completed;
     $("disc_progress_label").textContent = tr(
-      `Construction de la vue 3D : ${completed}/${total} disques (${percent} %)`,
-      `Building the 3D view: ${completed}/${total} discs (${percent}%)`);
+      `Construction de la vue 3D : ${completed}/${total} plaques (${percent} %)`,
+      `Building the 3D view: ${completed}/${total} plates (${percent}%)`);
   }
 
   function update3D() {
@@ -1059,7 +1323,7 @@
         document.querySelector('label[for="separation_slider"]').hidden = true;
         document.querySelector(".layer-legend").style.display = "none";
         MMC.viewer3d.setMonolithPreview(currentRouting, currentDesign.faceWidth,
-          currentDesign.faceHeight, true, $("single_channel").checked);
+          currentDesign.faceHeight, currentDesign.shape === "circle", $("single_channel").checked);
         MMC.viewer3d.setCut(+$("cut_slider").value / 100);
         MMC.viewer3d.resize();
         return;
@@ -1070,19 +1334,22 @@
       document.querySelector(".layer-legend").style.display = "none";
       if (routingSolids && routingSolids.meshes) {
         $("route3d_note").textContent = tr(
-          "Disques CAO assemblés ; utilisez le curseur pour les séparer. L'impression et l'étanchéité restent à vérifier.",
-          "Assembled CAD discs; use the slider to separate them. Printability and sealing still require verification.");
+          "Plaques CAO assemblées ; utilisez le curseur pour les séparer. L'impression et l'étanchéité restent à vérifier.",
+          "Assembled CAD plates; use the slider to separate them. Printability and sealing still require verification.");
         $("separation_slider").disabled = false;
-        MMC.viewer3d.setPart(routingSolids.meshes, currentDesign.D, true, true, routingSolids.pins);
+        const framingSize = currentDesign.shape === "circle" ? currentDesign.D :
+          Math.hypot(currentDesign.faceWidth, currentDesign.faceHeight);
+        MMC.viewer3d.setPart(routingSolids.meshes, framingSize, true, true, routingSolids.pins);
         MMC.viewer3d.setCut(+$("cut_slider").value / 100);
         MMC.viewer3d.setSeparation(+$("separation_slider").value / 100);
       } else {
         $("separation_slider").disabled = true;
         $("route3d_note").textContent = routingSolids && routingSolids.error
           ? tr("Échec de la construction CAO : ", "CAD construction failed: ") + routingSolids.error
-          : tr("Construction des disques CAO en cours ; trajets schématiques affichés en attendant.",
-               "Building CAD discs; schematic paths are shown meanwhile.");
-        MMC.viewer3d.setMonolithPreview(currentRouting, currentDesign.faceWidth, currentDesign.faceHeight, true, false);
+          : tr("Construction des plaques CAO en cours ; trajets schématiques affichés en attendant.",
+               "Building CAD plates; schematic paths are shown meanwhile.");
+        MMC.viewer3d.setMonolithPreview(currentRouting, currentDesign.faceWidth, currentDesign.faceHeight,
+          currentDesign.shape === "circle", false);
         MMC.viewer3d.setCut(+$("cut_slider").value / 100);
         if (!routingSolids) startDiscStackSolids();
       }
@@ -1157,7 +1424,8 @@
 
   async function startDiscStackSolids() {
     const generation = routingGeneration;
-    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth };
+    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth,
+      faceHeight: currentDesign.faceHeight };
     const routing = currentRouting;
     const meshes = new Array(routing.discCount);
     let completed = 0;
@@ -1183,7 +1451,11 @@
         } else if (data.complete) {
           routingWorker.terminate();
           routingWorker = null;
-          routingSolids = completed === routing.discCount && Array.isArray(data.pins) && data.pins.length === 3
+          const expectedPins = MMC.discStackPins(design.faceWidth, design.faceHeight, design.shape);
+          const validPins = Array.isArray(data.pins) && data.pins.length === expectedPins.length &&
+            data.pins.every((pin, i) => Array.isArray(pin) && pin.length === 2 &&
+              pin.every((coordinate, axis) => coordinate === expectedPins[i][axis]));
+          routingSolids = completed === routing.discCount && validPins
             ? { meshes, pins: data.pins } : { error: "Incomplete CAD disc preview." };
           update3D();
         } else if (Number.isInteger(data.index) && data.index >= 0 &&
@@ -1338,16 +1610,23 @@
     return stepResources;
   }
 
+  function updateDiscExportButtons() {
+    const disabled = !currentDiscStack || !currentRouting || stepBusy;
+    $("discBtn").disabled = disabled;
+    $("discStepBtn").disabled = disabled;
+  }
+
   $("discBtn").addEventListener("click", async () => {
     if (!currentDiscStack || !currentRouting || stepBusy) return;
     const index = +$("disc_index").value - 1;
     if (!Number.isInteger(index) || index < 0 || index >= currentRouting.discCount) {
-      $("disc_note").textContent = tr("Numéro de disque invalide.", "Invalid disc number.");
+      $("disc_note").textContent = tr("Numéro de plaque invalide.", "Invalid plate number.");
       return;
     }
     stepBusy = true;
+    stepOperation = "disc-stl";
     const generation = ++stepGeneration;
-    $("discBtn").disabled = true;
+    updateDiscExportButtons();
     $("disc_note").textContent = tr("Génération CAO en cours…", "Generating CAD…");
     try {
       await loadStepResources();
@@ -1360,46 +1639,166 @@
         URL.revokeObjectURL(url);
       }
       stepWorker.onmessage = ({ data }) => {
+        if (generation !== stepGeneration) return;
         stepWorker.terminate();
         stepWorker = null;
         stepBusy = false;
-        $("discBtn").disabled = false;
-        if (data.error || !data.stl) {
+        stepOperation = null;
+        updateDiscExportButtons();
+        if (!data || data.error || !data.stl) {
           $("disc_note").textContent = tr("Échec de l'export STL : ", "STL export failed: ") +
-            (data.error || "Invalid CAD result.");
+            (data && data.error ? data.error : "Invalid CAD result.");
           return;
         }
         const a = document.createElement("a");
         a.href = URL.createObjectURL(new Blob([data.stl], { type: "model/stl" }));
-        a.download = `absorbeur-disque-${index + 1}-sur-${currentRouting.discCount}.stl`;
+        const partName = currentDesign.shape === "circle" ? "disque" : "plaque";
+        a.download = `absorbeur-${partName}-${index + 1}-sur-${currentRouting.discCount}.stl`;
         a.click();
         setTimeout(() => URL.revokeObjectURL(a.href), 60000);
         $("disc_note").textContent = tr("Fichier téléchargé. Vérifiez-le dans le trancheur.",
           "File downloaded. Inspect it in the slicer.");
       };
       stepWorker.onerror = (event) => {
+        if (generation !== stepGeneration) return;
+        event.preventDefault();
         stepWorker.terminate();
         stepWorker = null;
         stepBusy = false;
-        $("discBtn").disabled = false;
+        stepOperation = null;
+        updateDiscExportButtons();
         $("disc_note").textContent = tr("Échec de l'export STL : ", "STL export failed: ") + event.message;
       };
+      stepWorker.onmessageerror = () => {
+        if (generation !== stepGeneration) return;
+        stepWorker.terminate();
+        stepWorker = null;
+        stepBusy = false;
+        stepOperation = null;
+        updateDiscExportButtons();
+        $("disc_note").textContent = tr("Échec de l'export STL : message CAO invalide.",
+                                        "STL export failed: invalid CAD message.");
+      };
       stepWorker.postMessage({ operation: "disc-stack-stl",
-        design: { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth },
+        design: { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth,
+          faceHeight: currentDesign.faceHeight },
         routing: currentRouting, index, binary: globalThis.MMC_OCCT_BASE64 });
     } catch (error) {
       if (generation !== stepGeneration) return;
       if (stepWorker) stepWorker.terminate();
       stepWorker = null;
       stepBusy = false;
-      $("discBtn").disabled = false;
+      stepOperation = null;
+      updateDiscExportButtons();
       $("disc_note").textContent = tr("Échec de l'export STL : ", "STL export failed: ") + error.message;
+    }
+  });
+
+  $("discStepCancel").addEventListener("click", () => {
+    if (!stepBusy || stepOperation !== "disc-step") return;
+    stepGeneration++;
+    if (stepWorker) stepWorker.terminate();
+    stepWorker = null;
+    stepBusy = false;
+    stepOperation = null;
+    $("discStepCancel").hidden = true;
+    $("disc_step_progress").hidden = true;
+    $("disc_step_note").textContent = tr("Export STEP annulé.", "STEP export cancelled.");
+    updateDiscExportButtons();
+  });
+
+  $("discStepBtn").addEventListener("click", async () => {
+    if (!currentDiscStack || !currentRouting || stepBusy) return;
+    const routing = currentRouting;
+    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth,
+      faceHeight: currentDesign.faceHeight };
+    const total = routing.discCount + 1;
+    let completed = 0;
+    stepBusy = true;
+    stepOperation = "disc-step";
+    const generation = ++stepGeneration;
+    updateDiscExportButtons();
+    $("discStepCancel").hidden = false;
+    $("disc_step_progress").max = total;
+    $("disc_step_progress").value = 0;
+    $("disc_step_progress").hidden = false;
+    $("disc_step_note").textContent = tr("Chargement du moteur CAO…", "Loading the CAD engine…");
+    function finish(error) {
+      if (generation !== stepGeneration) return;
+      if (stepWorker) stepWorker.terminate();
+      stepWorker = null;
+      stepBusy = false;
+      stepOperation = null;
+      $("discStepCancel").hidden = true;
+      $("disc_step_progress").hidden = true;
+      updateDiscExportButtons();
+      $("disc_step_note").textContent = error
+        ? tr("Échec de l'export STEP : ", "STEP export failed: ") + error
+        : tr("Archive STEP téléchargée. Vérifiez les pièces dans votre logiciel CAO.",
+             "STEP archive downloaded. Inspect the parts in your CAD software.");
+    }
+    try {
+      await loadStepResources();
+      if (generation !== stepGeneration) return;
+      const url = URL.createObjectURL(new Blob([globalThis.MMC_STEP_WORKER_SOURCE],
+        { type: "text/javascript" }));
+      try {
+        stepWorker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      stepWorker.onmessage = ({ data }) => {
+        if (generation !== stepGeneration) return;
+        if (!data || typeof data !== "object" || data.error) {
+          finish(data && data.error ? data.error : "Invalid CAD worker result.");
+          return;
+        }
+        if (data.progress !== undefined) {
+          if (data.total !== total || data.progress !== completed + 1 || data.progress > total) {
+            finish("Invalid CAD progress.");
+            return;
+          }
+          completed = data.progress;
+          $("disc_step_progress").value = completed;
+          $("disc_step_note").textContent = tr(
+            `Génération STEP : ${completed}/${total} fichiers…`,
+            `Generating STEP: ${completed}/${total} files…`);
+          return;
+        }
+        if (!(data.zip instanceof Blob) || !data.zip.size || completed !== total) {
+          finish("Invalid ZIP archive result.");
+          return;
+        }
+        let downloadUrl;
+        try {
+          downloadUrl = URL.createObjectURL(data.zip);
+          const a = document.createElement("a");
+          a.href = downloadUrl;
+          a.download = `absorbeur-${routing.discCount}-plaques-step.zip`;
+          a.click();
+          setTimeout(() => URL.revokeObjectURL(downloadUrl), 60000);
+          finish(null);
+        } catch (error) {
+          if (downloadUrl) URL.revokeObjectURL(downloadUrl);
+          finish(error.message || String(error));
+        }
+      };
+      stepWorker.onerror = (event) => {
+        event.preventDefault();
+        finish(event.message || "CAD worker failed.");
+      };
+      stepWorker.onmessageerror = () => finish("Invalid CAD worker message.");
+      stepWorker.postMessage({ operation: "disc-stack-step-zip", design, routing,
+        binary: globalThis.MMC_OCCT_BASE64 });
+    } catch (error) {
+      finish(error.message || String(error));
     }
   });
 
   $("stepBtn").addEventListener("click", async () => {
     if (!currentLayout || stepBusy) return;
     stepBusy = true;
+    stepOperation = "step";
     const generation = ++stepGeneration;
     const layout = {
       design: {
@@ -1436,6 +1835,7 @@
         stepWorker.terminate();
         stepWorker = null;
         stepBusy = false;
+        stepOperation = null;
         $("stepBtn").disabled = false;
         if (event.data.error) {
           $("step_note").textContent = tr("Échec de l'export STEP : ", "STEP export failed: ") + event.data.error;
@@ -1452,6 +1852,7 @@
         stepWorker.terminate();
         stepWorker = null;
         stepBusy = false;
+        stepOperation = null;
         $("stepBtn").disabled = false;
         $("step_note").textContent = tr("Échec de l'export STEP : ", "STEP export failed: ") + event.message;
       };
@@ -1461,6 +1862,7 @@
       if (stepWorker) stepWorker.terminate();
       stepWorker = null;
       stepBusy = false;
+      stepOperation = null;
       $("stepBtn").disabled = false;
       $("step_note").textContent = tr("Échec de l'export STEP : ", "STEP export failed: ") + error.message;
     }
@@ -1469,6 +1871,21 @@
   document.addEventListener("languagechange", () => {
     updateUnitLabels();
     updateDiscProgress();
+    if (peakMode()) {
+      const inputs = Array.from($("peaks_list").querySelectorAll("input"));
+      const invalid = inputs.some((input) => input.value === "" || !input.validity.valid);
+      renderPeakControls();
+      if (invalid) {
+        $("status").textContent = tr("Erreur : Vérifiez les fréquences, Q et largeurs des pics.",
+                                     "Error: Check the peak frequencies, Q values and bandwidths.");
+      }
+      if (!currentDesign) {
+        drawChart(null);
+        if (!peaks.length) $("status").textContent = tr(
+          "Ajoutez au moins un pic sur le graphique ou avec le bouton.",
+          "Add at least one peak on the graph or with the button.");
+      }
+    }
     renderResults();
   });
 

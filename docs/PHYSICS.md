@@ -71,7 +71,9 @@ resistance; zero in the current designer). Thus $\phi_\mathrm{total}=Nw^2/S$.
 This ideal normal-incidence panel model does not model enclosure modes, driver
 coupling, the absorber's location or the sound field inside the enclosure.
 
-## 4. Tuning rule (Yang / Sheng 2017)
+## 4. Tuning rules
+
+### Frequency band (Yang / Sheng 2017)
 
 Resonances are log-spaced from the design cutoff $f_1$:
 
@@ -86,6 +88,34 @@ overtones of the longest channels extend the band upward
 Channel lengths are limited to at least three channel widths. When this
 limit increases a length above the quarter-wave target, the reported tuning
 is calculated from the resulting length and a warning is displayed.
+
+### Custom targets
+
+Each of one to ten targets has a centre $f_0$ between 50 and 20,000 Hz
+and $Q$ between 0.5 and 50. Its requested bandwidth is $\Delta f=f_0/Q$.
+The window edges $f_-$ and $f_+$ have geometric centre $f_0$ and satisfy
+$f_+-f_-=\Delta f$; the window is clipped to 50–20,000 Hz for the search.
+This window is not a measured or predicted half-power width of a resonance.
+The red graph is an illustrative guide with value
+$1/[1+Q^2(f/f_0-f_0/f)^2]$; its full width at half height is $\Delta f$.
+For overlapping targets, the graph shows the largest guide value at each
+frequency. This curve is not the objective function and does not penalize
+absorption outside the target windows.
+
+The bounded candidate search divides the available channels as evenly as
+possible between the targets, requiring at least one per target. For each
+target, it spreads their nominal quarter-wave tunings logarithmically over
+the clipped window (a single channel is tuned at the centre), then applies
+the minimum-length constraint. After routing, it samples the panel absorption
+at seven logarithmically spaced frequencies in each window and scores the
+candidate by the **lowest** of the window means. Centre absorption is also
+reported separately. Absorption outside the requested windows does not
+lower this score. The shallowest tested route scoring at least 0.9 is chosen,
+or otherwise the highest-scoring tested route. A different allocation,
+width, channel count or tuning could perform better; this is not a global
+optimizer. Overlapping windows are evaluated separately. Neither target Q,
+the existence of distinct response peaks, nor real-world absorption is
+guaranteed. The flat-band causality estimate is not shown for this mode.
 
 ## 5. Causality limit
 
@@ -123,14 +153,16 @@ and keeps the best predicted band-average absorption.
 
 ## 7. Folding
 
-The active assembled-disc routing reserves two adjacent lanes for each
+The active assembled-plate routing supports circular, square and rectangular
+faces and reserves two adjacent lanes for each
 channel and joins successive layers at their ends. It recalculates the
 acoustic response from the routed centreline lengths; when a target would end
 inside an inter-disc transition, the path instead stops in the preceding
-groove. This does not model bend or transition impedance, leakage, glue,
+groove. The final flipped channel plate closes the rear when its base faces
+outwards; otherwise a separate cap is included. This does not model bend or transition impedance, leakage, glue,
 surface roughness beyond the assumed loss factor, or the cabinet. The disc
 count and depth arise from a bounded search rather than a global optimum.
-The 3D interface can show either the experimental disc CAD meshes or the
+The 3D interface can show either the experimental plate CAD meshes or the
 schematic centrelines. Neither is evidence of physical printability or sealing.
 
 The earlier monolithic prototype, retained in the code but not exposed in the

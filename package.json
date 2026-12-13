@@ -6,6 +6,7 @@
     "vendor:cad": "node tools/vendor-cad.js"
   },
   "dependencies": {
+    "fflate": "0.8.2",
     "occt-wasm": "5.27.0"
   },
   "devDependencies": {

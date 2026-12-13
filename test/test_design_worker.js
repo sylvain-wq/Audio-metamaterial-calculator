@@ -8,7 +8,7 @@ const js = path.join(__dirname, "..", "js");
 const bundled = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "vendor", "design-worker.js"), "utf8"), bundled);
 const expectedSource = ["engine.js", "generator.js", "stacked-routing.js", "monolith-optimizer.js",
-  "disc-stack-routing.js", "design-worker.js"]
+  "disc-stack-spec.js", "disc-stack-routing.js", "design-worker.js"]
   .map((file) => fs.readFileSync(path.join(js, file), "utf8")).join("\n");
 assert.equal(bundled.MMC_DESIGN_WORKER_SOURCE, expectedSource,
   "Regenerate the bundled worker with npm run vendor:design.");
@@ -59,10 +59,30 @@ const stackOptions = { f1: 80, f2: 500, mode: "enclosure", shape: "circle",
   printer: { wall: 0.0016, plate: 0.002, bed: 0.305 } };
 const stackWidths = [0.004, 0.006], stackCounts = [16, 32, 64];
 require("../js/disc-stack-routing.js");
+require("../js/monolith-optimizer.js");
 const stackWorker = runWorker(stackOptions, stackWidths, "disc-stack", stackCounts);
 const stackDirect = MMC.optimizeDiscStack(stackOptions, stackWidths, stackCounts);
 delete stackDirect.bestAttempt.design.absorption;
 assert.equal(JSON.stringify(stackWorker.result), JSON.stringify(stackDirect));
 const widthSearch = runWorker(stackOptions, null, "disc-stack-widths", [1, 2, 4]);
 assert.deepEqual(Array.from(widthSearch.widths), MMC.feasibleDiscStackWidths(stackOptions, [1, 2, 4]));
+const thinStack = runWorker(stackOptions, [0.0025], "disc-stack", [1, 2, 4]);
+assert.equal(thinStack.result.bestAttempt, null);
+assert.equal(thinStack.result.unroutable, 3);
+const rectangular = { ...stackOptions, shape: "rectangle", faceWidth: 0.12, faceHeight: 0.08 };
+const rectangularWorker = runWorker(rectangular, [0.006], "disc-stack", [2, 4]);
+const rectangularDirect = MMC.optimizeDiscStack(rectangular, [0.006], [2, 4]);
+delete rectangularDirect.bestAttempt.design.absorption;
+assert.equal(JSON.stringify(rectangularWorker.result), JSON.stringify(rectangularDirect));
+const peakOptions = { ...stackOptions, peaks: [{ frequency: 180, q: 4 }, { frequency: 600, q: 10 }] };
+const peakWidths = [0.004, 0.006, 0.008], peakCounts = [2, 8, 32, 64];
+const peakWorkerResults = peakWidths.map((width) =>
+  runWorker(peakOptions, [width], "disc-stack", peakCounts).result);
+const peakMerged = MMC.mergeMonolithResults(peakWorkerResults, 0.9);
+const peakDirect = MMC.optimizeDiscStack(peakOptions, peakWidths, peakCounts);
+delete peakDirect.bestAttempt.design.absorption;
+if (peakDirect.best) delete peakDirect.best.design.absorption;
+assert.equal(JSON.stringify(peakMerged.best || peakMerged.bestAttempt),
+  JSON.stringify(peakDirect.best || peakDirect.bestAttempt));
+assert.match(runWorker({ ...peakOptions, peaks: [] }, [0.006], "disc-stack", [2]).error, /1 to 10 peaks/);
 console.log("Optimization worker parity and error checks passed.");

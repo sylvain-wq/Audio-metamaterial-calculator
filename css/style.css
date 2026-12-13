@@ -198,6 +198,35 @@ body {
     margin-bottom: 20px;
 }
 
+.peak-row {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin: 14px 0;
+    padding: 12px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.peak-row > strong,
+.peak-row > button {
+    grid-column: 1 / -1;
+}
+
+.peak-row label {
+    min-width: 0;
+    font-size: 0.8rem;
+}
+
+.peak-row input[type="number"] {
+    padding: 8px;
+}
+
+#chart.peak-editing {
+    cursor: crosshair;
+    touch-action: none;
+}
+
 .form-group label {
     display: block;
     color: var(--text);
@@ -501,6 +530,19 @@ canvas {
     color: var(--muted);
 }
 
+.disc-dimensions {
+    margin-top: 16px;
+    padding-top: 12px;
+    border-top: 1px solid var(--border);
+    color: var(--text);
+    font-size: 0.875rem;
+    white-space: pre-line;
+}
+
+.disc-dimensions[hidden] {
+    display: none;
+}
+
 .disc-view-controls input,
 .disc-view-controls select {
     width: 100%;
@@ -656,6 +698,20 @@ canvas {
 .export-row small {
     color: var(--muted);
     font-size: 0.82rem;
+}
+
+#disc_step_progress {
+    flex-basis: 100%;
+    width: 100%;
+    accent-color: var(--accent);
+}
+
+#disc_step_note {
+    flex-basis: 100%;
+}
+
+#disc_step_note:empty {
+    display: none;
 }
 
 .footer {

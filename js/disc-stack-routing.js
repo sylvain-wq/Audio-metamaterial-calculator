@@ -5,20 +5,22 @@
 (function (global) {
   "use strict";
   const MMC = global.MMC || (typeof require !== "undefined" ? require("./generator.js") : null);
+  if (typeof require !== "undefined") require("./disc-stack-spec.js");
+  const PIN = MMC.DISC_PIN_MM;
   const RIM = 0.008;
   const MAX_DISCS = 512;
 
-  function cellsForHeight(diameter, width, wall, span) {
-    const radius = diameter / 2 - RIM;
+  function cellsForHeight(shape, faceWidth, faceHeight, width, wall, span) {
+    const halfWidth = faceWidth / 2 - RIM, halfHeight = faceHeight / 2 - RIM;
     const pitch = width + wall;
     const cells = [];
-    for (let y = -radius + width / 2; y + span + width / 2 <= radius + 1e-12;
+    for (let y = -halfHeight + width / 2; y + span + width / 2 <= halfHeight + 1e-12;
          y += span + width + wall) {
-      for (let x = -radius + width / 2; x + pitch + width / 2 <= radius + 1e-12;
+      for (let x = -halfWidth + width / 2; x + pitch + width / 2 <= halfWidth + 1e-12;
            x += 2 * pitch) {
         const xmax = Math.max(Math.abs(x - width / 2), Math.abs(x + pitch + width / 2));
         const ymax = Math.max(Math.abs(y - width / 2), Math.abs(y + span + width / 2));
-        if (Math.hypot(xmax, ymax) <= radius) cells.push({ x, y, span });
+        if (shape !== "circle" || Math.hypot(xmax, ymax) <= halfWidth) cells.push({ x, y, span });
       }
     }
     return cells.sort((a, b) =>
@@ -27,13 +29,15 @@
   }
 
   function routeDiscStack(design) {
-    if (design.mode !== "enclosure" || design.shape !== "circle") {
-      throw new Error("Disc-stack routing requires a circular enclosure absorber.");
+    if (design.mode !== "enclosure" || !["circle", "square", "rectangle"].includes(design.shape)) {
+      throw new Error("Disc-stack routing requires an enclosure absorber with a supported face.");
     }
-    const diameter = design.faceWidth, width = design.channelWidth;
+    const faceWidth = design.faceWidth;
+    const faceHeight = design.shape === "rectangle" ? design.faceHeight : faceWidth;
+    const width = design.channelWidth;
     const wall = design.printer && design.printer.wall;
     const plate = design.printer && design.printer.plate;
-    if (![diameter, width, wall, plate].every((v) => Number.isFinite(v) && v > 0) ||
+    if (![faceWidth, faceHeight, width, wall, plate].every((v) => Number.isFinite(v) && v > 0) ||
         !Array.isArray(design.lengths) || design.lengths.length === 0 ||
         !design.lengths.every((v) => Number.isFinite(v) && v > plate + width)) {
       throw new Error("Invalid disc-stack dimensions or channel lengths.");
@@ -41,7 +45,7 @@
     const pitch = width + wall;
     let cells = null;
     for (let steps = 1; steps <= 64; steps++) {
-      const candidate = cellsForHeight(diameter, width, wall, steps * pitch);
+      const candidate = cellsForHeight(design.shape, faceWidth, faceHeight, width, wall, steps * pitch);
       if (candidate.length >= design.lengths.length) cells = candidate.slice(0, design.lengths.length);
     }
     if (!cells) throw new Error("Not enough face area for isolated disc-stack channels.");
@@ -93,8 +97,13 @@
     for (const channel of channels) {
       channel.points = channel.points.map(([x, y, depth]) => [x, y, pathHeight - depth]);
     }
-    const capThickness = Math.max(plate, 0.004);
-    return { channels, layerCount, discCount: layerCount + 1, pathHeight,
+    // An even number of channel layers ends with a flipped plate whose base closes the rear.
+    const capThickness = layerCount % 2 ? Math.max(plate, 0.004) : 0;
+    const discCount = layerCount + (capThickness > 0 ? 1 : 0);
+    if (discCount > 2 && step + 1e-12 < (2 * PIN.socketDepth + PIN.minWeb) / 1000) {
+      throw new Error("Interior discs are too thin for blind alignment sockets.");
+    }
+    return { channels, layerCount, discCount, pathHeight,
       capThickness, totalHeight: pathHeight + capThickness, width, wall, plate, rim: RIM };
   }
 
@@ -121,6 +130,7 @@
           if (error.message !== "No channel configuration fits the absorber face." &&
               error.message !== "Not enough face area for isolated disc-stack channels." &&
               error.message !== "Disc-stack routing exceeds the disc limit." &&
+              error.message !== "Interior discs are too thin for blind alignment sockets." &&
               error.message !== "Disc thickness must be at least 4 mm for the alignment pins.") throw error;
           unroutable++;
           continue;
@@ -131,16 +141,24 @@
         }
         design.lengths = route.channels.map((channel) => channel.length);
         design.frequencies = design.lengths.map((length) =>
-          MMC.AIR.c0 / (4 * (length + design.endCorrection)));
-        const probe = Array.from({ length: 500 }, (_, i) =>
-          design.f1 * 0.85 + (Math.min(design.f2 * 1.15, 20000) - design.f1 * 0.85) * i / 499);
-        const values = design.absorption(probe);
-        const band = values.filter((_, i) => probe[i] >= design.f1 && probe[i] <= design.f2);
-        design.score = band.reduce((sum, value) => sum + value, 0) / band.length;
+          (options.air || MMC.AIR).c0 / (4 * (length + design.endCorrection)));
+        if (design.peaks) {
+          const evaluation = MMC.evaluateTargetPeaks(design.peaks, design.absorption.bind(design));
+          design.score = evaluation.score;
+          design.peakResults = evaluation.results;
+        } else {
+          const probe = Array.from({ length: 500 }, (_, i) =>
+            design.f1 * 0.85 + (Math.min(design.f2 * 1.15, 20000) - design.f1 * 0.85) * i / 499);
+          const values = design.absorption(probe);
+          const band = values.filter((_, i) => probe[i] >= design.f1 && probe[i] <= design.f2);
+          design.score = band.reduce((sum, value) => sum + value, 0) / band.length;
+        }
         design.warnings = design.warnings.filter((warning) => ![
           "longestExceedsLayer", "belowCausalPanel", "tooTall", "belowTarget",
         ].includes(warning.code));
-        if (design.score < target) design.warnings.push({ code: "belowTarget", score: design.score, target });
+        if (design.score < target) design.warnings.push({
+          code: design.peaks ? "peakBelowTarget" : "belowTarget", score: design.score, target,
+        });
         const candidate = { design, route };
         if (!bestAttempt || design.score > bestAttempt.design.score) bestAttempt = candidate;
         if (design.score >= target && (!best || route.totalHeight < best.route.totalHeight ||
@@ -154,7 +172,11 @@
   function feasibleDiscStackWidths(options, counts) {
     const constrained = options.enforcePrinterConstraints !== false;
     const printer = Object.assign({}, MMC.DEFAULT_PRINTER, options.printer || {});
-    if (constrained && options.D + 0.0008 > printer.bed + 1e-12) return [];
+    const faceWidth = (options.shape || "circle") === "circle" ? options.D : options.faceWidth;
+    const faceHeight = options.shape === "rectangle" ? options.faceHeight : faceWidth;
+    const markAllowance = (options.shape || "circle") === "circle" ? 0.0008 : 0;
+    if (constrained && (faceWidth + markAllowance > printer.bed + 1e-12 ||
+        faceHeight > printer.bed + 1e-12)) return [];
     const minWidth = constrained ? Math.max(0.001, printer.minChannel) : 0.001;
     const widths = [];
     for (let halfMillimetres = 2; halfMillimetres <= 16; halfMillimetres++) {

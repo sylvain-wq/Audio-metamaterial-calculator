@@ -21,9 +21,11 @@ async function main() {
   }).then((result) => {
     const worker = [
       result.outputFiles[0].text,
+      fs.readFileSync(path.join(root, "node_modules", "fflate", "umd", "index.js"), "utf8"),
       "self.MMC={};",
       fs.readFileSync(path.join(root, "js", "export-validation.js"), "utf8"),
       fs.readFileSync(path.join(root, "js", "step.js"), "utf8"),
+      fs.readFileSync(path.join(root, "js", "disc-stack-spec.js"), "utf8"),
       fs.readFileSync(path.join(root, "js", "disc-stack-cad.js"), "utf8"),
       fs.readFileSync(path.join(root, "js", "step-worker.js"), "utf8"),
     ].join("\n");
@@ -37,6 +39,8 @@ async function main() {
     "OCCT_LGPL_EXCEPTION.txt", "LICENSE_RAPIDJSON.txt", "SOURCE.txt"]) {
     fs.copyFileSync(path.join(source, name), path.join(dest, `occt-${name}`));
   }
+  fs.copyFileSync(path.join(root, "node_modules", "fflate", "LICENSE"),
+    path.join(dest, "fflate-LICENSE.txt"));
 }
 
 main().catch((error) => {

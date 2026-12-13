@@ -41,16 +41,63 @@
   }
 
   function tunedLengths(f1, f2, n, phiD, dl, w, air) {
-    const fn = [], lengths = [];
+    const fn = [], lengths = [], requested = [];
     for (let i = 0; i < n; i++) {
       let f = f1 * Math.exp(2 * phiD * i / n);
       if (f > f2) f = f2;
+      requested.push(f);
       const nominal = MMC.quarterWaveLength(f, dl, air);
       const length = Math.max(nominal, 3 * w);
       fn.push(nominal < length ? air.c0 / (4 * (length + dl)) : f);
       lengths.push(length);
     }
-    return { fn: fn, lengths: lengths };
+    return { fn: fn, lengths: lengths, requested: requested };
+  }
+
+  function peakBands(peaks) {
+    if (!Array.isArray(peaks) || peaks.length < 1 || peaks.length > 10 ||
+        peaks.some((p) => !p || !Number.isFinite(p.frequency) || p.frequency < 50 || p.frequency > 20000 ||
+          !Number.isFinite(p.q) || p.q < 0.5 || p.q > 50)) {
+      throw new Error("Specify 1 to 10 peaks between 50 and 20000 Hz with Q between 0.5 and 50.");
+    }
+    return peaks.map((p) => {
+      const half = 1 / (2 * p.q), ratio = Math.sqrt(1 + half * half);
+      return { frequency: p.frequency, q: p.q, bandwidth: p.frequency / p.q,
+        low: Math.max(50, p.frequency * (ratio - half)),
+        high: Math.min(20000, p.frequency * (ratio + half)) };
+    });
+  }
+
+  function tunedPeakLengths(bands, n, dl, w, air) {
+    const requested = [];
+    for (let i = 0; i < bands.length; i++) {
+      const count = Math.floor(n / bands.length) + (i < n % bands.length ? 1 : 0);
+      for (let j = 0; j < count; j++) {
+        requested.push(count === 1 ? bands[i].frequency :
+          bands[i].low * Math.pow(bands[i].high / bands[i].low, j / (count - 1)));
+      }
+    }
+    requested.sort((a, b) => a - b);
+    const lengths = requested.map((f) => Math.max(MMC.quarterWaveLength(f, dl, air), 3 * w));
+    const fn = lengths.map((length) => air.c0 / (4 * (length + dl)));
+    return { fn, lengths, requested };
+  }
+
+  function evaluateTargetPeaks(peaks, absorption) {
+    const bands = peakBands(peaks);
+    const samples = [];
+    for (const band of bands) {
+      samples.push(band.frequency);
+      for (let i = 0; i < 7; i++) {
+        samples.push(band.low * Math.pow(band.high / band.low, i / 6));
+      }
+    }
+    const values = absorption(samples);
+    const results = bands.map((band, i) => ({
+      ...band, centerAbsorption: values[i * 8],
+      meanAbsorption: Array.from(values.slice(i * 8 + 1, i * 8 + 8)).reduce((a, b) => a + b, 0) / 7,
+    }));
+    return { results, score: Math.min(...results.map((result) => result.meanAbsorption)) };
   }
 
   function linspace(a, b, n) {
@@ -99,7 +146,9 @@
     const enforcePrinterConstraints = opt.enforcePrinterConstraints !== false;
     const mode = opt.mode || "enclosure";
     if (mode !== "enclosure") throw new Error("Only enclosure absorbers are supported.");
-    const f1 = opt.f1, f2 = opt.f2;
+    const bands = opt.peaks === undefined ? null : peakBands(opt.peaks);
+    const f1 = bands ? Math.min(...bands.map((band) => band.low)) : opt.f1;
+    const f2 = bands ? Math.max(...bands.map((band) => band.high)) : opt.f2;
     if (![f1, f2, printer.wall, printer.plate].every(Number.isFinite) ||
         f1 <= 0 || f2 <= f1 || f2 > 20000 || printer.wall <= 0 || printer.plate <= 0 ||
         (opt.channelWidth !== undefined &&
@@ -132,7 +181,7 @@
     const warnings = [];
 
     const faceArea = shape === "circle" ? Math.PI * D * D / 4 : width * height;
-    const dMin = MMC.causalMinThicknessFlat(f1, f2, ATarget, 1 / 0.8, air);
+    const dMin = bands ? null : MMC.causalMinThicknessFlat(f1, f2, ATarget, 1 / 0.8, air);
 
     const probe = linspace(f1 * 0.85, Math.min(f2 * 1.15, 20000), 500);
     const band = probe.map((f) => f >= f1 && f <= f2);
@@ -152,18 +201,19 @@
           Math.max(4, Math.round(capacity * fraction)))))
         : [opt.N];
       for (const n of counts) {
-        if (!Number.isInteger(n) || n < 1 || n > capacity) continue;
+        if (!Number.isInteger(n) || n < 1 || n > capacity || (bands && n < bands.length)) continue;
         const phiTot = n * w * w / faceArea;
         const rEff = w / Math.sqrt(Math.PI);
         const dl = MMC.endCorrection(rEff, phiTot);
-        const t = tunedLengths(f1, f2, n, phiD, dl, w, air);
+        const t = bands ? tunedPeakLengths(bands, n, dl, w, air) :
+          tunedLengths(f1, f2, n, phiD, dl, w, air);
         const phiEach = new Array(n).fill(w * w / faceArea);
-        const alpha = MMC.arrayAbsorption(probe, w, t.lengths, phiEach,
-                                          dl, lossFactor, 0, air);
-        const score = mean(alpha, band);
+        const absorption = (freqs) => MMC.arrayAbsorption(freqs, w, t.lengths, phiEach, dl, lossFactor, 0, air);
+        const peakEvaluation = bands ? evaluateTargetPeaks(opt.peaks, absorption) : null;
+        const score = bands ? peakEvaluation.score : mean(absorption(probe), band);
         if (!best || score > best.score) {
           best = { score, w, n, phiTot, fn: t.fn, lengths: t.lengths,
-                   dl, phiEach };
+                   dl, phiEach, requested: t.requested, peakEvaluation };
         }
       }
     }
@@ -176,7 +226,7 @@
     const channelCutoff = air.c0 / (2 * w);
     if (f2 >= channelCutoff) warnings.push({ code: "channelModeCutoff", cutoff: channelCutoff });
     const limitedTunings = best.fn.filter((f, i) => {
-      const requested = Math.min(f1 * Math.exp(2 * phiD * i / best.n), f2);
+      const requested = best.requested[i];
       return f < requested * (1 - 1e-10);
     }).length;
     if (limitedTunings) warnings.push({ code: "lengthClamped", count: limitedTunings });
@@ -191,7 +241,7 @@
         warnings.push({ code: "longestExceedsLayer", maxLen: maxLen,
                         perLayer: perLayer });
       }
-      if (thickness < dMin && best.score >= ATarget) {
+      if (dMin !== null && thickness < dMin && best.score >= ATarget) {
         warnings.push({ code: "belowCausalPanel", thickness: thickness,
                         dMin: dMin });
       }
@@ -204,7 +254,7 @@
     if (enforcePrinterConstraints && D > printer.bed) {
       warnings.push({ code: "tooWide", D: D, bed: printer.bed });
     }
-    if (best.score < ATarget) {
+    if (best.score < ATarget && !bands) {
       warnings.push({ code: "belowTarget", score: best.score,
                       target: ATarget });
     }
@@ -222,6 +272,8 @@
       nLayers: nLayers,
       thickness: thickness,
       score: best.score,
+      peaks: bands ? opt.peaks.map((p) => ({ frequency: p.frequency, q: p.q })) : undefined,
+      peakResults: bands ? best.peakEvaluation.results : undefined,
       warnings: warnings,
       printer: printer,
     }, air);
@@ -230,6 +282,8 @@
   MMC.DEFAULT_PRINTER = DEFAULT_PRINTER;
   MMC.channelFootprints = channelFootprints;
   MMC.channelWidths = channelWidths;
+  MMC.peakBands = peakBands;
+  MMC.evaluateTargetPeaks = evaluateTargetPeaks;
   MMC.restoreDesign = restoreDesign;
   MMC.designAbsorber = designAbsorber;
   if (typeof module !== "undefined" && module.exports) {

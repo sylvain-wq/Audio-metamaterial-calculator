@@ -45,7 +45,7 @@
             <!-- CONFIGURATEUR (GAUCHE) -->
             <div class="section configurator">
                 <h2>Configurateur</h2>
-                <p class="muted-note">Absorbeur expérimental en disques assemblés</p>
+                <p class="muted-note">Absorbeur expérimental en plaques assemblées</p>
 
                 <div class="info-box">
                     Un exemple initial est chargé. La conception se met à jour automatiquement lorsque vous modifiez les paramètres.
@@ -58,7 +58,12 @@
                         <label><input type="radio" name="length_unit" value="mm" checked> <span>Millimètres (mm)</span></label>
                         <label><input type="radio" name="length_unit" value="in"> <span>Pouces (in)</span></label>
                     </fieldset>
-                    <div class="form-group">
+                    <fieldset class="unit-switch form-group">
+                        <legend>Objectif de conception</legend>
+                        <label><input type="radio" name="target_mode" value="band" checked> <span>Bande de fréquences</span></label>
+                        <label><input type="radio" name="target_mode" value="peaks"> <span>Pics personnalisés</span></label>
+                    </fieldset>
+                    <div class="form-group" id="band_controls">
                         <div class="frequency-inputs">
                             <div>
                                 <label for="f1" id="f1_label">Fréquence basse de la bande (Hz)</label>
@@ -76,11 +81,19 @@
                         </div>
                         <small>Échelle logarithmique : de 50 Hz à 20 000 Hz ; écart supérieur à 10 %.</small>
                     </div>
+                    <div class="form-group" id="peak_controls" hidden>
+                        <p class="muted-note">Cliquez sur le graphique pour ajouter un pic (10 maximum), puis déplacez son repère horizontalement. Les champs ci-dessous permettent aussi l'édition au clavier.</p>
+                        <p class="muted-note">De 50 à 20 000 Hz ; Q de 0,5 à 50. Q = fréquence centrale / largeur en Hz. Les zones visées ne garantissent pas la forme ou le Q de la réponse calculée ; l'absorption ailleurs n'est pas pénalisée.</p>
+                        <div id="peaks_list"></div>
+                        <button type="button" id="add_peak">Ajouter un pic</button>
+                    </div>
 
                     <div class="form-group">
                         <label for="shape">Forme de la face</label>
                         <select id="shape">
                             <option value="circle">Cercle</option>
+                            <option value="square">Carré</option>
+                            <option value="rectangle">Rectangle</option>
                         </select>
                     </div>
                     <div class="form-group" id="diameter_field">
@@ -89,11 +102,12 @@
                     </div>
                     <div class="form-group" id="width_field" hidden>
                         <label for="faceWidth">Largeur de la face <span class="length-unit">(mm)</span></label>
-                        <input type="number" id="faceWidth" min="30" max="1000" value="100" step="any">
+                        <input type="number" id="faceWidth" min="30" max="609.6" value="100" step="any">
+                        <small>Maximum 24 pouces (609,6 mm) par côté, repères inclus. Prévoir la marge nécessaire sur le plateau.</small>
                     </div>
                     <div class="form-group" id="height_field" hidden>
                         <label for="faceHeight">Hauteur de la face <span class="length-unit">(mm)</span></label>
-                        <input type="number" id="faceHeight" min="30" max="1000" value="150" step="any">
+                        <input type="number" id="faceHeight" min="30" max="609.6" value="150" step="any">
                     </div>
 
                     <div class="form-group">
@@ -113,6 +127,7 @@
                             <input type="range" id="channel_width_slider" min="0" max="0" step="1" value="0" disabled>
                             <small id="channel_width_note" role="status"></small>
                         </div>
+                        <small>Chaque plaque intérieure doit avoir au moins 4,8 mm d'épaisseur totale pour conserver une paroi entre les logements borgnes.</small>
                     </div>
 
                     <p id="unconstrained_note" class="muted-note">Sans limites d'imprimante : optimisation de 1 à 6 mm (maximum 1 000 canaux). Parois : 0,8 mm ; plaques : 1,2 mm, comme hypothèses géométriques.</p>
@@ -142,7 +157,7 @@
                             </div>
                             <div class="form-group">
                                 <label for="bed">Côté du plateau <span class="length-unit">(mm)</span></label>
-                                <input type="number" id="bed" min="100" max="600" value="305" step="1">
+                                <input type="number" id="bed" min="100" max="1000" value="305" step="any">
                             </div>
                         </fieldset>
                     </details>
@@ -165,24 +180,26 @@
 
                 <div class="tab-content active" id="tab_curve">
                     <canvas id="chart" width="860" height="380" aria-label="Absorption théorique du panneau en incidence normale"></canvas>
+                    <p id="peak_chart_note" class="muted-note" hidden>Rouge : pics indicatifs à hauteur 1, de largeur à mi-hauteur fréquence / Q ; leur forme n'est pas imposée au solveur. Vert : absorption théorique calculée. Le clic choisit la fréquence ; sa hauteur n'est pas une cible.</p>
                     <p class="muted-note">Incidence normale idéale sur le panneau, pas une prédiction de l'absorption ou de la réponse du caisson.</p>
                 </div>
 
                 <div class="tab-content" id="tab_maze">
                     <div class="disc-view-layout">
                         <div id="disc_view_controls" class="disc-view-controls" hidden>
-                            <label for="disc_view_index">Disque à visualiser</label>
+                            <label for="disc_view_index">Plaque à visualiser</label>
                             <input type="number" id="disc_view_index" min="1" max="1" value="1" step="1">
                             <label for="disc_view_face">Face à visualiser</label>
                             <select id="disc_view_face">
                                 <option value="front">Face avant — côté entrée</option>
                                 <option value="back">Face arrière — côté fond</option>
                             </select>
-                            <small>Faces vues depuis l'extérieur du disque, dans son orientation assemblée.</small>
+                            <small>Faces vues depuis l'extérieur de la plaque, dans son orientation assemblée.</small>
+                            <p id="disc_dimensions" class="disc-dimensions" role="status" hidden></p>
                         </div>
                         <div>
                             <canvas id="maze" width="560" height="560" aria-label="Aperçu 2D du labyrinthe"></canvas>
-                            <canvas id="disc_face_canvas" width="560" height="560" aria-label="Vue de la face du disque sélectionné" hidden></canvas>
+                            <canvas id="disc_face_canvas" width="560" height="560" aria-label="Vue de la face de la plaque sélectionnée" hidden></canvas>
                         </div>
                     </div>
                     <p id="mazeInfo" class="muted-note" role="status"></p>
@@ -226,10 +243,16 @@
                     <small id="stl_note"></small>
                 </div>
                 <div class="export-row" id="disc_export" hidden>
-                    <label for="disc_index">Numéro du disque à imprimer</label>
+                    <label for="disc_index">Numéro de la plaque à imprimer</label>
                     <input type="number" id="disc_index" min="1" value="1" step="1">
-                    <button type="button" id="discBtn" disabled>Télécharger ce disque STL</button>
-                    <small>Imprimer les disques à plat, gorges vers le haut ; imprimer le couvercle arrière, face pleine sur le plateau. Assembler les disques numérotés en retournant les pairs autour de l'axe X, puis retourner le couvercle. Aligner les flèches. Prévoir trois pions séparés de Ø 3 × 4 mm par jonction, dans des trous de Ø 3,4 mm ; tester le jeu avec votre filament. Coller et étanchéifier sans obstruer les canaux.</small>
+                    <button type="button" id="discBtn" disabled>Télécharger cette plaque STL</button>
+                    <button type="button" id="discStepBtn" disabled>Télécharger les pièces STEP (.zip)</button>
+                    <button type="button" id="discStepCancel" hidden>Annuler l'export STEP</button>
+                    <progress id="disc_step_progress" max="1" value="0" aria-labelledby="disc_step_note" hidden></progress>
+                    <small id="disc_step_note" role="status" aria-live="polite"></small>
+                    <small>Le ZIP contient un STEP par plaque et un modèle de pion à dupliquer ; son nom indique le nombre total à imprimer. La génération peut prendre plusieurs minutes.</small>
+                    <small>Imprimer les plaques à plat, gorges vers le haut ; si un couvercle arrière est présent, l'imprimer face pleine sur le plateau. Assembler les plaques numérotées en retournant les paires autour de l'axe X, puis retourner le couvercle s'il est présent. Aligner les flèches. Prévoir les pions séparés de Ø 3 × 4 mm indiqués pour chaque jonction, dans des logements borgnes de Ø 3,4 mm et de 2,1 mm de profondeur. Leur jeu axial nominal est de 0,2 mm : ils ne sont pas exactement autocentrés. Tester l'ajustement et l'impression des logements avec votre filament. Coller et étanchéifier sans obstruer les canaux.</small>
+                    <small id="disc_pin_count"></small>
                     <small id="disc_note" role="status"></small>
                 </div>
                 <div class="export-row" hidden>
@@ -258,7 +281,9 @@
     <script src="js/generator.js"></script>
     <script src="js/stacked-routing.js"></script>
     <script src="js/monolith-optimizer.js"></script>
+    <script src="js/disc-stack-spec.js"></script>
     <script src="js/disc-stack-routing.js"></script>
+    <script src="js/disc-stack-cad.js"></script>
     <script src="js/layout.js"></script>
     <script src="js/route3d.js"></script>
     <script src="js/export-validation.js"></script>
