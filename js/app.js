@@ -6,117 +6,457 @@
   const $ = (id) => document.getElementById(id);
   let currentDesign = null;
   let currentLayout = null;
+  let currentRouting = null;
+  let currentMonolith = false;
   let debounceTimer = null;
   let viewerReady = false;
+  let stepWorker = null;
+  let stepBusy = false;
+  let stepGeneration = 0;
+  let stepResources = null;
+  let routingWorker = null;
+  let routingGeneration = 0;
+  let routingSolids = null;
+  let designGeneration = 0;
+  let designJob = null;
+  const lengthIds = ["discD", "faceWidth", "faceHeight", "chw",
+                     "minch", "wall", "plate", "bed"];
+  const lengthFields = MMCUnits.createLengthFields(
+    Object.fromEntries(lengthIds.map((id) => [id, $(id)])));
+  const lengthUnit = () => document.querySelector('input[name="length_unit"]:checked').value;
+  const lastInputValues = {};
+  const unitLabel = () => lengthUnit() === "mm" ? "mm" : tr("po", "in");
+  function length(value, mmDigits = 1) {
+    return lengthUnit() === "mm"
+      ? (value * 1000).toFixed(mmDigits) + " mm"
+      : (value / 0.0254).toFixed(4) + " " + unitLabel();
+  }
+  function longLength(value) {
+    return lengthUnit() === "mm" ? (value * 100).toFixed(0) + " cm" : length(value);
+  }
+
+  function updateUnitLabels() {
+    for (const label of document.querySelectorAll(".length-unit")) {
+      label.textContent = "(" + unitLabel() + ")";
+    }
+    $("unconstrained_note").textContent = tr(
+      $("monolith_enabled").checked
+        ? `Prototype : largeurs automatiques ${length(0.004)}, ${length(0.006)} ou ${length(0.008)} ; recherche limitée à 256 canaux. La largeur minimale est respectée si les contraintes sont activées.`
+        : `Sans limites d'imprimante : optimisation de ${length(0.001)} à ${length(0.006)} (maximum 1 000 canaux). Parois : ${length(0.0008)} ; plaques : ${length(0.0012)}.`,
+      $("monolith_enabled").checked
+        ? `Prototype: automatic widths ${length(0.004)}, ${length(0.006)} or ${length(0.008)}; search limited to 256 channels. The minimum width applies when printer constraints are enabled.`
+        : `Without printer limits: optimization from ${length(0.001)} to ${length(0.006)} (maximum 1,000 channels). Walls: ${length(0.0008)}; plates: ${length(0.0012)}.`);
+    $("wall_note").textContent = tr(
+      `${length(0.0008)} = deux passes de buse ${length(0.0004)}.`,
+      `${length(0.0008)} = two passes of a ${length(0.0004)} nozzle.`);
+    $("unconstrained_note").hidden = $("printer_enabled").checked && !$("monolith_enabled").checked;
+  }
+
+  for (const radio of document.querySelectorAll('input[name="length_unit"]')) {
+    radio.addEventListener("change", () => {
+      lengthFields.setUnit(lengthUnit());
+      for (const id of lengthIds) lastInputValues[id] = $(id).value;
+      updateUnitLabels();
+      if (currentDesign) {
+        showSummary(currentDesign);
+        showWarnings(currentDesign.uiWarnings || []);
+        drawMaze(currentLayout);
+      }
+    });
+  }
 
   /* ------------------------------------------------------------------ */
   /* Warning messages (bilingual, from warning codes)                    */
   /* ------------------------------------------------------------------ */
-  const mm = (v) => (v * 1e3).toFixed(0);
-  const cm = (v) => (v * 100).toFixed(0);
   const WARNING_TEXT = {
     channelBelowPrintable: (w) => tr(
-      `Canal de ${(w.w * 1e3).toFixed(1)} mm sous la limite imprimable (${(w.min * 1e3).toFixed(1)} mm).`,
-      `Channel width ${(w.w * 1e3).toFixed(1)} mm is below the printable limit (${(w.min * 1e3).toFixed(1)} mm).`),
+      `Canal de ${length(w.w)} sous la limite imprimable (${length(w.min)}).`,
+      `Channel width ${length(w.w)} is below the printable limit (${length(w.min)}).`),
+    highFrequencyModel: () => tr(
+      "Au-delà de 12 kHz, les prédictions sont extrapolées et n'ont pas été validées expérimentalement ; la diffraction et les jonctions ne sont pas modélisées.",
+      "Above 12 kHz, predictions are extrapolated and have not been experimentally validated; diffraction and junctions are not modelled."),
+    channelModeCutoff: (w) => tr(
+      `La bande atteint la première fréquence de coupure transversale théorique des canaux carrés (~${Math.round(w.cutoff)} Hz) ; le modèle à onde plane devient insuffisant.`,
+      `The band reaches the theoretical first transverse cutoff of the square channels (~${Math.round(w.cutoff)} Hz); the plane-wave model becomes insufficient.`),
+    lengthClamped: (w) => tr(
+      `${w.count} canaux atteignent la longueur minimale de 3 largeurs : leurs accords calculés sont inférieurs aux fréquences cibles.`,
+      `${w.count} channels reach the minimum length of 3 widths: their calculated tunings are below their target frequencies.`),
     longestExceedsLayer: (w) => tr(
-      `Le canal le plus long (${cm(w.maxLen)} cm) dépasse la capacité d'une couche (${cm(w.perLayer)} cm) : repliement multi-couches nécessaire.`,
-      `Longest channel (${cm(w.maxLen)} cm) exceeds one layer's capacity (${cm(w.perLayer)} cm): multi-layer folding needed.`),
-    belowCausalDuct: (w) => tr(
-      `Épaisseur équivalente (${mm(w.dEquiv)} mm de volume par section de conduit) sous la limite causale (${mm(w.dMin)} mm) : vérifiez la cohérence.`,
-      `Equivalent thickness (${mm(w.dEquiv)} mm of volume per duct section) is below the causal limit (${mm(w.dMin)} mm): check consistency.`),
+      `Le canal le plus long (${longLength(w.maxLen)}) dépasse la capacité d'une couche (${longLength(w.perLayer)}) : repliement multi-couches nécessaire.`,
+      `Longest channel (${longLength(w.maxLen)}) exceeds one layer's capacity (${longLength(w.perLayer)}): multi-layer folding needed.`),
     belowCausalPanel: (w) => tr(
-      `Épaisseur estimée (${mm(w.thickness)} mm) sous la limite causale (${mm(w.dMin)} mm) : vérifiez la cohérence.`,
-      `Estimated thickness (${mm(w.thickness)} mm) is below the causal limit (${mm(w.dMin)} mm): check consistency.`),
-    faceSmallerSupercell: (w) => tr(
-      `La face est plus petite que la supercellule (${mm(w.supercell)} mm) : réduisez N ou agrandissez le diamètre.`,
-      `Face is smaller than the supercell (${mm(w.supercell)} mm): reduce N or enlarge the diameter.`),
+      `Épaisseur estimée (${length(w.thickness, 0)}) sous la borne causale du panneau idéal (${length(w.dMin, 0)}) : vérifiez la cohérence.`,
+      `Estimated thickness (${length(w.thickness, 0)}) is below the ideal panel causal estimate (${length(w.dMin, 0)}): check consistency.`),
     tooTall: (w) => tr(
-      `Épaisseur de ${mm(w.thickness)} mm au-delà de la hauteur d'impression (${mm(w.maxHeight)} mm) : pièce en plusieurs parties.`,
-      `Thickness ${mm(w.thickness)} mm exceeds the printer height (${mm(w.maxHeight)} mm): split the part.`),
+      `Épaisseur estimée de ${length(w.thickness, 0)} au-delà de la hauteur d'impression (${length(w.maxHeight, 0)}) ; vérifiez aussi les dimensions du routage 3D.`,
+      `Estimated thickness ${length(w.thickness, 0)} exceeds the printer height (${length(w.maxHeight, 0)}); also check the 3D routing dimensions.`),
     tooWide: (w) => tr(
-      `Diamètre de ${mm(w.D)} mm au-delà du plateau (${mm(w.bed)} mm) : impression en secteurs.`,
-      `Diameter ${mm(w.D)} mm exceeds the bed (${mm(w.bed)} mm): print in sectors.`),
+      `Dimension de ${length(w.D, 0)} au-delà du plateau (${length(w.bed, 0)}) : vérifiez la faisabilité d'impression.`,
+      `Dimension ${length(w.D, 0)} exceeds the bed (${length(w.bed, 0)}): check print feasibility.`),
     belowTarget: (w) => tr(
-      `Absorption moyenne prédite ${w.score.toFixed(2)} sous la cible ${w.target.toFixed(2)} : voile résistif/mousse, bande plus étroite ou pièce plus épaisse recommandés.`,
-      `Predicted mean absorption ${w.score.toFixed(2)} is below the target ${w.target.toFixed(2)}: consider a resistive screen/foam, a narrower band or a thicker part.`),
+      `Absorption moyenne idéale du panneau ${w.score.toFixed(2)} sous la cible ${w.target.toFixed(2)} ; ce calcul ne modélise pas le caisson.`,
+      `Ideal mean panel absorption ${w.score.toFixed(2)} is below the target ${w.target.toFixed(2)}; this calculation does not model the enclosure.`),
     trackOverflow: (w) => tr(
-      `Les canaux (${cm(w.needed)} cm avec cloisons) dépassent la piste disponible (${cm(w.track)} cm) : agrandissez le disque ou réduisez la bande.`,
-      `Channels (${cm(w.needed)} cm incl. walls) exceed the available track (${cm(w.track)} cm): enlarge the disc or reduce the band.`),
-    panelNoStl: () => tr(
-      "L'export STL couvre pour l'instant le disque en bout de conduit ; le panneau est sur la feuille de route.",
-      'STL export currently covers the duct-loaded disc; the panel is on the roadmap.'),
+      `Dans l'aperçu spiralé 2D, les canaux (${longLength(w.needed)} avec cloisons) dépassent la piste disponible (${longLength(w.track)}).`,
+      `In the 2D spiral preview, channels (${longLength(w.needed)} incl. walls) exceed the available track (${longLength(w.track)}).`),
+    mouthCollision: () => tr(
+      "Dans l'aperçu spiralé 2D, une bouche communique avec un autre canal : exports STL et STEP désactivés.",
+      "In the 2D spiral preview, a mouth intersects another channel: STL and STEP exports are disabled."),
+    routingPreview: (w) => tr(
+      `Routage 3D expérimental : ${w.count} trajets isolés, sur ${length(w.depth)} de profondeur hors plaques. Les sections CAO restent à valider pour la fabrication ; le modèle acoustique ignore les coudes et le caisson. Exports désactivés.`,
+      `Experimental 3D routing: ${w.count} isolated paths over ${length(w.depth)} depth excluding plates. The CAD sections remain unvalidated for fabrication; the acoustic model omits bends and the enclosure. Exports are disabled.`),
+    routingNoRoom: () => tr(
+      "Pas assez de surface pour les trajets 3D isolés ; l'aperçu reste monocouche et les exports sont désactivés.",
+      "Insufficient face area for isolated 3D paths; the preview remains single-layer and exports are disabled."),
+    experimentalShape: () => tr(
+      "Forme expérimentale : la spirale utilise seulement une partie de la face. La géométrie n'est pas validée et les exports STL et STEP sont désactivés.",
+      "Experimental shape: the spiral uses only part of the face. The geometry is unvalidated and STL and STEP exports are disabled."),
+    monolithPreview: () => tr(
+      "Prototype monobloc : recherche limitée, trajets schématiques non validés pour fabrication ; exports désactivés. Le modèle acoustique ignore les coudes et le caisson.",
+      "Monolithic prototype: limited search, schematic paths not validated for fabrication; exports disabled. The acoustic model omits bends and the enclosure."),
+    monolithNoTarget: () => tr(
+      "Aucun candidat testé n'atteint la cible : le meilleur candidat acoustique parmi les trajets calculés est affiché.",
+      "No tested candidate reaches the target: the best acoustic candidate among the calculated paths is shown."),
   };
 
   /* ------------------------------------------------------------------ */
   /* Auto-update wiring                                                  */
   /* ------------------------------------------------------------------ */
-  const INPUT_IDS = ["mode", "f1", "f2", "discD", "ductD", "loss", "chw",
+  const INPUT_IDS = ["shape", "f1", "f2", "discD", "faceWidth", "faceHeight", "loss", "chw",
                      "minch", "wall", "plate", "bed"];
-  for (const id of INPUT_IDS) {
-    $(id).addEventListener("input", scheduleUpdate);
-    $(id).addEventListener("change", scheduleUpdate);
+  const FREQ_MIN = 50, FREQ_MAX = 20000, SLIDER_STEPS = 1000;
+  const toSlider = (f) => SLIDER_STEPS * Math.log(f / FREQ_MIN) / Math.log(FREQ_MAX / FREQ_MIN);
+  const toFrequency = (v) => Math.round(FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, v / SLIDER_STEPS));
+  function syncFrequencyBand() {
+    for (const id of ["f1", "f2"]) {
+      const number = $(id), slider = $(id + "_slider");
+      if (number.value !== "" && number.validity.valid) {
+        slider.value = toSlider(+number.value);
+        slider.setAttribute("aria-valuetext", number.value + " Hz");
+      }
+    }
+    const band = document.querySelector(".frequency-band");
+    band.style.setProperty("--band-start", (+$("f1_slider").value / 10) + "%");
+    band.style.setProperty("--band-end", (+$("f2_slider").value / 10) + "%");
   }
-  $("mode").addEventListener("change", () => {
-    $("duct_field").style.display = $("mode").value === "duct" ? "" : "none";
+  for (const id of ["f1", "f2"]) {
+    const number = $(id);
+    const slider = $(id + "_slider");
+    slider.addEventListener("input", () => {
+      let value = toFrequency(+slider.value);
+      const other = $(id === "f1" ? "f2" : "f1");
+      if (id === "f1" && other.value !== "" && other.validity.valid) {
+        value = Math.min(value, Math.ceil(+other.value / 1.1) - 1);
+      } else if (id === "f2") {
+        value = Math.max(value, 200);
+        if (other.value !== "" && other.validity.valid) {
+          value = Math.max(value, Math.floor(+other.value * 1.1) + 1);
+        }
+        value = Math.min(value, FREQ_MAX);
+      }
+      number.value = value;
+      syncFrequencyBand();
+      scheduleUpdate();
+    });
+    number.addEventListener("input", syncFrequencyBand);
+  }
+  syncFrequencyBand();
+  for (const id of INPUT_IDS) {
+    lastInputValues[id] = $(id).value;
+    $(id).addEventListener("input", () => {
+      lastInputValues[id] = $(id).value;
+      scheduleUpdate();
+    });
+    $(id).addEventListener("change", () => {
+      if ($(id).value !== lastInputValues[id]) {
+        lastInputValues[id] = $(id).value;
+        scheduleUpdate();
+      }
+    });
+  }
+  $("shape").addEventListener("change", () => {
+    const shape = $("shape").value;
+    $("diameter_field").hidden = shape !== "circle";
+    $("width_field").hidden = shape === "circle";
+    $("height_field").hidden = shape !== "rectangle";
   });
+  $("printer_enabled").addEventListener("change", () => {
+    const enabled = $("printer_enabled").checked;
+    $("printer_controls").disabled = !enabled;
+    updateUnitLabels();
+    scheduleUpdate();
+  });
+  $("parallel_enabled").addEventListener("change", scheduleUpdate);
+  $("monolith_enabled").addEventListener("change", () => {
+    updateUnitLabels();
+    scheduleUpdate();
+  });
+
+  function optimizeInWorkers(options, monolith) {
+    return new Promise((resolve, reject) => {
+      const widths = monolith ? MMC.monolithWidths(options) : MMC.channelWidths(options);
+      if (!widths.length) {
+        reject(new Error("No channel configuration fits the absorber face."));
+        return;
+      }
+      const count = Math.min(widths.length, Math.max(1, Math.min(4, navigator.hardwareConcurrency || 2)));
+      const results = new Array(count);
+      let completed = 0;
+      let settled = false;
+      const workers = [];
+      function finish(error, result) {
+        if (settled) return;
+        settled = true;
+        for (const worker of workers) worker.terminate();
+        if (designJob && designJob.workers === workers) designJob = null;
+        if (error) reject(error); else resolve(result);
+      }
+      designJob = { workers, cancel: () => finish(new Error("Calculation cancelled.")) };
+      let workerUrl;
+      try {
+        if (typeof globalThis.MMC_DESIGN_WORKER_SOURCE !== "string") {
+          throw new Error("Local optimization worker source is missing.");
+        }
+        workerUrl = URL.createObjectURL(new Blob([globalThis.MMC_DESIGN_WORKER_SOURCE],
+          { type: "text/javascript" }));
+        for (let i = 0; i < count; i++) {
+          const worker = new Worker(workerUrl);
+          workers.push(worker);
+          const subset = widths.filter((_, index) => index % count === i);
+          worker.onmessage = ({ data }) => {
+            if (!data || typeof data !== "object") {
+              finish(new Error("Invalid optimization worker result."));
+              return;
+            }
+            if (data.error) {
+              finish(new Error(data.error));
+              return;
+            }
+            if (monolith) {
+              if (!data.result || !Number.isInteger(data.result.tested)) {
+                finish(new Error("Invalid optimization worker result."));
+                return;
+              }
+              results[i] = data.result;
+              if (++completed === count) {
+                const merged = MMC.mergeMonolithResults(results, options.ATarget === undefined ? 0.9 : options.ATarget);
+                const candidate = merged.best || merged.bestAttempt;
+                if (!candidate) finish(new Error("No channel configuration fits the absorber face."));
+                else {
+                  MMC.restoreDesign(candidate.design, options.air);
+                  finish(null, { ...candidate, feasible: merged.feasible });
+                }
+              }
+              return;
+            }
+            if (!data.empty && (!data.design || !Number.isFinite(data.design.score) ||
+                !subset.includes(data.design.channelWidth))) {
+              finish(new Error("Invalid optimization worker result."));
+              return;
+            }
+            results[i] = data.design || null;
+            if (++completed === count) {
+              const best = results.reduce((a, b) => b && (!a || b.score > a.score ||
+                (b.score === a.score && widths.indexOf(b.channelWidth) < widths.indexOf(a.channelWidth)))
+                ? b : a, null);
+              if (!best) finish(new Error("No channel configuration fits the absorber face."));
+              else finish(null, MMC.restoreDesign(best, options.air));
+            }
+          };
+          worker.onerror = (event) => {
+            event.preventDefault();
+            finish(new Error(event.message || "Optimization worker failed."));
+          };
+          worker.onmessageerror = () => finish(new Error("Invalid optimization worker message."));
+          worker.postMessage({ options, widths: subset,
+            operation: monolith ? "monolith" : "design", counts: MMC.MONOLITH_COUNTS });
+        }
+      } catch (error) {
+        finish(error);
+      } finally {
+        if (workerUrl) URL.revokeObjectURL(workerUrl);
+      }
+    });
+  }
 
   function scheduleUpdate() {
     clearTimeout(debounceTimer);
+    designGeneration++;
+    if (designJob) designJob.cancel();
+    routingGeneration++;
+    if (routingWorker) routingWorker.terminate();
+    routingWorker = null;
+    routingSolids = null;
+    currentDesign = null;
+    currentLayout = null;
+    currentRouting = null;
+    currentMonolith = false;
+    if (viewerReady) MMC.viewer3d.clearPart();
+    $("summary").hidden = true;
+    $("warnings").innerHTML = "";
+    $("route3d_note").hidden = true;
+    $("single_channel_field").hidden = true;
+    drawMaze(null);
+    const chart = $("chart");
+    chart.getContext("2d").clearRect(0, 0, chart.width, chart.height);
+    if (stepBusy) {
+      stepGeneration++;
+      if (stepWorker) stepWorker.terminate();
+      stepWorker = null;
+      stepBusy = false;
+      $("step_note").textContent = tr("Export STEP annulé : paramètres modifiés.",
+                                      "STEP export cancelled: parameters changed.");
+    } else {
+      $("step_note").textContent = "";
+    }
+    $("stlBtn").disabled = true;
+    $("stepBtn").disabled = true;
     $("status").textContent = tr("Calcul en cours…", "Computing…");
     debounceTimer = setTimeout(runDesign, 450);
   }
 
   function readPrinter() {
     return {
-      minChannel: +$("minch").value * 1e-3,
-      wall: +$("wall").value * 1e-3,
-      plate: +$("plate").value * 1e-3,
-      bed: +$("bed").value * 1e-3,
+      minChannel: lengthFields.readMm("minch") * 1e-3,
+      wall: lengthFields.readMm("wall") * 1e-3,
+      plate: lengthFields.readMm("plate") * 1e-3,
+      bed: lengthFields.readMm("bed") * 1e-3,
     };
   }
 
-  function runDesign() {
+  async function runDesign() {
+    const generation = designGeneration;
     try {
-      const mode = $("mode").value;
+      const shape = $("shape").value;
+      const dimensions = shape === "circle" ? ["discD"] :
+        shape === "square" ? ["faceWidth"] : ["faceWidth", "faceHeight"];
+      if (!dimensions.every((id) => $(id).value !== "" && $(id).validity.valid)) {
+        throw new Error(tr("Les dimensions doivent respecter les limites indiquées.",
+                           "Dimensions must be within the specified limits."));
+      }
       const opt = {
         f1: +$("f1").value,
         f2: +$("f2").value,
-        mode: mode,
-        D: +$("discD").value * 1e-3,
+        mode: "enclosure",
+        shape: shape,
+        D: lengthFields.readMm("discD") * 1e-3,
+        faceWidth: lengthFields.readMm("faceWidth") * 1e-3,
+        faceHeight: lengthFields.readMm("faceHeight") * 1e-3,
         lossFactor: +$("loss").value,
-        printer: readPrinter(),
+        enforcePrinterConstraints: $("printer_enabled").checked,
       };
-      if (+$("chw").value > 0) opt.channelWidth = +$("chw").value * 1e-3;
-      if (mode === "duct") opt.ductDiameter = +$("ductD").value * 1e-3;
+      if (opt.enforcePrinterConstraints) {
+        if (!["minch", "wall", "plate", "bed"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
+          throw new Error(tr("Les contraintes d'impression doivent respecter les limites indiquées.",
+                             "Printer constraints must be within the specified limits."));
+        }
+        opt.printer = readPrinter();
+      }
+      if (!["chw", "loss"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
+        throw new Error(tr("La largeur des canaux et le facteur de pertes doivent respecter les limites indiquées.",
+                           "Channel width and loss factor must be within the specified limits."));
+      }
+      if (+$("chw").value > 0) opt.channelWidth = lengthFields.readMm("chw") * 1e-3;
+      if (!["f1", "f2"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
+        throw new Error(tr("Les fréquences doivent respecter les limites indiquées.",
+                           "Frequencies must be within the specified limits."));
+      }
       if (!(opt.f1 > 0) || !(opt.f2 > opt.f1 * 1.1)) {
         throw new Error(tr("f2 doit être nettement supérieure à f1.",
                            "f2 must be well above f1."));
       }
 
-      currentDesign = MMC.designAbsorber(opt);
+      const monolith = $("monolith_enabled").checked;
+      let candidate;
+      if ($("parallel_enabled").checked) {
+        try {
+          candidate = await optimizeInWorkers(opt, monolith);
+        } catch (error) {
+          if (generation !== designGeneration) return;
+          if (error.message === "No channel configuration fits the absorber face.") throw error;
+          throw new Error(tr("Calcul parallèle impossible ; désactivez-le pour réessayer : ",
+                             "Parallel calculation failed; disable it to retry: ") + error.message);
+        }
+      } else {
+        if (monolith) {
+          const result = MMC.optimizeMonolith(opt, MMC.monolithWidths(opt), MMC.MONOLITH_COUNTS);
+          const chosen = result.best || result.bestAttempt;
+          if (!chosen) throw new Error("No channel configuration fits the absorber face.");
+          candidate = { ...chosen, feasible: result.feasible };
+        } else {
+          candidate = MMC.designAbsorber(opt);
+        }
+      }
+      if (generation !== designGeneration) return;
+      currentMonolith = monolith;
+      currentDesign = monolith ? candidate.design : candidate;
       const warnings = currentDesign.warnings.slice();
+      currentRouting = null;
 
-      if (mode === "duct") {
-        currentLayout = MMC.layoutDisc(currentDesign);
-        warnings.push.apply(warnings, currentLayout.warnings);
-        $("stlBtn").disabled =
-          currentLayout.placed < currentDesign.lengths.length;
+      if (monolith) {
+        currentRouting = candidate.route;
+        currentLayout = null;
+        const irrelevant = ["longestExceedsLayer", "belowCausalPanel", "tooTall"];
+        for (let i = warnings.length - 1; i >= 0; i--) {
+          if (irrelevant.includes(warnings[i].code)) warnings.splice(i, 1);
+        }
+        if (opt.enforcePrinterConstraints && currentRouting.totalHeight > currentDesign.printer.maxHeight) {
+          warnings.push({ code: "tooTall", thickness: currentRouting.totalHeight,
+            maxHeight: currentDesign.printer.maxHeight });
+        }
+        warnings.push({ code: "monolithPreview" });
+        if (!candidate.feasible) warnings.push({ code: "monolithNoTarget" });
+        $("stlBtn").disabled = true;
+        $("stepBtn").disabled = true;
         $("stl_note").textContent = "";
       } else {
-        currentLayout = null;
-        warnings.push({ code: "panelNoStl" });
-        $("stlBtn").disabled = true;
+        currentLayout = MMC.layoutDisc(currentDesign);
+        warnings.push.apply(warnings, currentLayout.warnings);
+        const mouthCollision = MMC.mouthCollisions(currentLayout);
+        if (mouthCollision) warnings.push({ code: "mouthCollision" });
+        if (currentDesign.nLayers > 1) {
+          try {
+            currentRouting = MMC.routeChannels3D(currentDesign);
+            warnings.push({ code: "routingPreview", count: currentRouting.channels.length,
+                            depth: currentRouting.depth });
+          } catch (error) {
+            if (error.message !== "Not enough face area for isolated 3D channels.") throw error;
+            warnings.push({ code: "routingNoRoom" });
+          }
+        }
+        if (shape !== "circle") warnings.push({ code: "experimentalShape" });
+        $("stlBtn").disabled =
+          currentLayout.placed < currentDesign.lengths.length || currentDesign.nLayers > 1 ||
+          shape !== "circle" || mouthCollision;
+        $("stepBtn").disabled = $("stlBtn").disabled;
+        $("stl_note").textContent = "";
       }
       currentDesign.uiWarnings = warnings;
 
       renderResults();
       $("status").textContent = "";
     } catch (e) {
+      if (generation !== designGeneration) return;
       currentDesign = null;
       currentLayout = null;
+      currentRouting = null;
+      $("stlBtn").disabled = true;
+      $("stepBtn").disabled = true;
+      if (viewerReady) MMC.viewer3d.clearPart();
       $("summary").hidden = true;
       $("warnings").innerHTML = "";
-      $("status").textContent = tr("Erreur : ", "Error: ") + e.message;
+      drawMaze(null);
+      const chart = $("chart");
+      chart.getContext("2d").clearRect(0, 0, chart.width, chart.height);
+      let message = e.message;
+      if (message === "Face too small or too elongated for the spiral.") {
+        message = tr("La face est trop petite ou trop allongée pour la spirale.",
+                     "Face too small or too elongated for the spiral.");
+      } else if (message === "No channel configuration fits the absorber face.") {
+        message = tr("Aucune configuration de canaux ne tient sur la face de l'absorbeur.",
+                     message);
+      }
+      $("status").textContent = tr("Erreur : ", "Error: ") + message;
     }
   }
 
@@ -136,31 +476,41 @@
     const L = d.lengths;
     const sum = L.reduce((a, b) => a + b, 0);
     const lines = [
-      tr("Mode             : ", "Mode             : ") +
-      (d.mode === "duct"
-        ? tr("disque en bout de conduit", "duct-loaded disc")
-        : tr("panneau en incidence normale", "normal-incidence panel")),
+      tr("Application      : absorbeur dans un caisson", "Application      : enclosure absorber"),
+      tr("Face             : ", "Face             : ") +
+      (d.shape === "circle"
+        ? tr("cercle Ø ", "circle Ø ") + length(d.D)
+        : (d.shape === "square" ? tr("carré ", "square ") : tr("rectangle ", "rectangle ")) +
+          (lengthUnit() === "mm" ? (d.faceWidth * 1000).toFixed(1) : (d.faceWidth / 0.0254).toFixed(4)) +
+          " × " + length(d.faceHeight)),
       tr("Bande            : ", "Band             : ") +
       `${d.f1.toFixed(0)} – ${d.f2.toFixed(0)} Hz`,
       tr("Canaux           : ", "Channels         : ") +
-      `${L.length} × ${(d.channelWidth * 1e3).toFixed(1)} mm` +
+      `${L.length} × ${length(d.channelWidth)}` +
       tr(" (carrés, φ = ", " (square, φ = ") + d.phiTotal.toFixed(2) + ")",
       tr("Longueurs        : ", "Lengths          : ") +
-      `${(Math.min.apply(null, L) * 1e3).toFixed(0)} – ` +
-      `${(Math.max.apply(null, L) * 1e3).toFixed(0)} mm` +
-      tr(" (total ", " (total ") + (sum * 100).toFixed(0) + " cm)",
+      `${length(Math.min.apply(null, L), 0)} – ` +
+      `${length(Math.max.apply(null, L), 0)}` +
+      tr(" (total ", " (total ") + longLength(sum) + ")",
       tr("Accords          : ", "Tuning           : ") +
       `${d.frequencies[0].toFixed(0)} – ` +
       `${d.frequencies[d.frequencies.length - 1].toFixed(0)} Hz` +
       tr(" (fondamentaux, espacement log)", " (fundamentals, log-spaced)"),
-      tr("Limite causale   : ", "Causal limit     : ") +
-      (d.dMinCausal * 1e3).toFixed(1) +
-      tr(" mm minimum pour une absorption plate",
-         " mm minimum for flat absorption"),
-      tr("Pièce estimée    : ", "Estimated part   : ") +
-      d.nLayers + tr(" couche(s), ~", " layer(s), ~") +
-      (d.thickness * 1e3).toFixed(1) + tr(" mm d'épaisseur", " mm thick"),
-      tr("α moyen prédit   : ", "Predicted mean α : ") +
+      tr("Borne théorique (incidence normale) : ", "Theoretical bound (normal incidence) : ") +
+      length(d.dMinCausal) +
+      tr(" minimum pour une absorption plate",
+         " minimum for flat absorption"),
+      currentMonolith
+        ? tr("Monobloc expérimental : ", "Experimental monolith: ") +
+          length(currentRouting.totalHeight) +
+          tr(" de profondeur, ", " deep, ") + currentRouting.layerCount +
+          tr(" niveaux de trajet", " path levels")
+        : (d.nLayers > 1
+          ? tr("Estimation du modèle (hors trajet 3D) : ", "Model estimate (not the 3D path) : ")
+          : tr("Pièce estimée    : ", "Estimated part   : ")) +
+          d.nLayers + tr(" couche(s), ~", " layer(s), ~") +
+          length(d.thickness) + tr(" d'épaisseur", " thick"),
+      tr("α moyen idéal du panneau : ", "Ideal mean panel α : ") +
       d.score.toFixed(3) + tr(" sur la bande", " over the band"),
     ];
     $("summary").textContent = lines.join("\n");
@@ -187,7 +537,7 @@
     ctx.fillRect(0, 0, W, H);
 
     const fMin = Math.max(d.f1 * 0.4, 50);
-    const fMax = Math.min(d.f2 * 1.6, 12000);
+    const fMax = Math.min(d.f2 * 1.6, d.f2 > 12000 ? 20000 : 12000);
     const n = 400;
     const freqs = [];
     for (let i = 0; i < n; i++) {
@@ -205,7 +555,7 @@
     ctx.fillStyle = "#a7ada5";
     ctx.font = "11px Arial";
     ctx.textAlign = "center";
-    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000]) {
+    for (const f of [50, 100, 200, 500, 1000, 2000, 5000, 10000, 20000]) {
       if (f < fMin || f > fMax) continue;
       ctx.beginPath();
       ctx.moveTo(X(f), mT); ctx.lineTo(X(f), H - mB); ctx.stroke();
@@ -241,22 +591,56 @@
     const cv = $("maze"), ctx = cv.getContext("2d");
     ctx.fillStyle = "#0c0e0d";
     ctx.fillRect(0, 0, cv.width, cv.height);
+    if (currentMonolith && currentRouting) {
+      const d = currentDesign, route = currentRouting;
+      const S = Math.min((cv.width - 80) / d.faceWidth, (cv.height - 80) / d.faceHeight);
+      const tx = (x) => cv.width / 2 + x * S;
+      const ty = (y) => cv.height / 2 - y * S;
+      ctx.strokeStyle = "#899989";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      if (d.shape === "circle") ctx.arc(cv.width / 2, cv.height / 2, d.faceWidth * S / 2, 0, 2 * Math.PI);
+      else ctx.rect(tx(-d.faceWidth / 2), ty(d.faceHeight / 2), d.faceWidth * S, d.faceHeight * S);
+      ctx.stroke();
+      const z = route.totalHeight - route.plate - route.width / 2;
+      ctx.strokeStyle = "#a5cf2d";
+      ctx.lineWidth = Math.max(1, route.width * S / 3);
+      for (const channel of route.channels) {
+        ctx.beginPath();
+        for (let i = 1; i < channel.points.length; i++) {
+          const a = channel.points[i - 1], b = channel.points[i];
+          if (Math.abs(a[2] - z) < 1e-10 && Math.abs(b[2] - z) < 1e-10) {
+            ctx.moveTo(tx(a[0]), ty(a[1]));
+            ctx.lineTo(tx(b[0]), ty(b[1]));
+          }
+        }
+        ctx.stroke();
+      }
+      $("side_view").hidden = true;
+      $("mazeInfo").textContent = tr("Trajets du premier niveau uniquement ; les autres sont reliés en profondeur.",
+        "First-level paths only; other levels are connected in depth.");
+      return;
+    }
     if (!layout) {
+      $("side_view").hidden = true;
       $("mazeInfo").textContent = tr(
-        "Le labyrinthe 2D est disponible pour le disque en bout de conduit.",
-        "The 2D maze is available for the duct-loaded disc.");
+        "Aucun labyrinthe 2D disponible.",
+        "No 2D maze is available.");
       return;
     }
     const d = layout.design;
     const W = cv.width, H = cv.height;
-    const R = d.D / 2;
-    const S = (W / 2 - 10) / R;
+    const S = Math.min((W - 120) / d.faceWidth, (H - 110) / d.faceHeight);
     const tx = (x) => W / 2 + x * S;
     const ty = (y) => H / 2 - y * S;
 
     ctx.fillStyle = "#49544a";
     ctx.beginPath();
-    ctx.arc(W / 2, H / 2, R * S, 0, 2 * Math.PI);
+    if (d.shape === "circle") {
+      ctx.arc(W / 2, H / 2, d.D * S / 2, 0, 2 * Math.PI);
+    } else {
+      ctx.rect(tx(-d.faceWidth / 2), ty(d.faceHeight / 2), d.faceWidth * S, d.faceHeight * S);
+    }
     ctx.fill();
 
     ctx.fillStyle = "#0c0e0d";
@@ -275,28 +659,219 @@
     for (const m of layout.mouths) {
       ctx.fillRect(tx(m[0]) - mw / 2, ty(m[1]) - mw / 2, mw, mw);
     }
+    const left = tx(-d.faceWidth / 2), right = tx(d.faceWidth / 2);
+    const top = ty(d.faceHeight / 2), bottom = ty(-d.faceHeight / 2);
+    ctx.strokeStyle = "#d5dbc9";
+    ctx.fillStyle = "#d5dbc9";
+    ctx.lineWidth = 1;
+    ctx.font = "14px Arial";
+    ctx.textAlign = "center";
+    ctx.beginPath();
+    ctx.moveTo(left, bottom + 12); ctx.lineTo(left, bottom + 30);
+    ctx.moveTo(right, bottom + 12); ctx.lineTo(right, bottom + 30);
+    ctx.moveTo(left, bottom + 22); ctx.lineTo(right, bottom + 22);
+    ctx.stroke();
+    ctx.fillText((d.shape === "circle" ? "Ø " : "") + length(d.faceWidth),
+      (left + right) / 2, bottom + 42);
+    if (d.shape !== "circle") {
+      ctx.beginPath();
+      ctx.moveTo(left - 30, top); ctx.lineTo(left - 12, top);
+      ctx.moveTo(left - 30, bottom); ctx.lineTo(left - 12, bottom);
+      ctx.moveTo(left - 22, top); ctx.lineTo(left - 22, bottom);
+      ctx.stroke();
+      ctx.save();
+      ctx.translate(left - 32, (top + bottom) / 2);
+      ctx.rotate(-Math.PI / 2);
+      ctx.fillText(length(d.faceHeight), 0, 0);
+      ctx.restore();
+    }
     $("mazeInfo").textContent =
       `${layout.placed}/${d.lengths.length}` +
       tr(" canaux posés — piste utilisée ", " channels placed — track used ") +
-      `${(layout.usedLength * 100).toFixed(0)}/` +
-      `${(layout.trackLength * 100).toFixed(0)} cm` +
+      `${longLength(layout.usedLength)}/` +
+      `${longLength(layout.trackLength)}` +
       tr(" — bouches en vert.", " — mouths in green.");
+    drawSide(d);
+  }
+
+  function drawSide(d) {
+    const plate = d.printer.plate;
+    const channel = d.channelWidth;
+    const total = 2 * plate + channel;
+    $("side_view").hidden = false;
+    $("sideInfo").textContent = tr(
+      "Vue de côté de l'aperçu monocouche — épaisseur totale : ",
+      "Side view of the single-layer preview — total thickness: ") +
+      length(total) + tr(" (échelles indépendantes).", " (independent scales).");
+    const cv = $("side_canvas"), ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.fillStyle = "#0c0e0d";
+    ctx.fillRect(0, 0, cv.width, cv.height);
+    const top = 35, height = 110, left = 75, width = 220;
+    ctx.strokeStyle = "#d5dbc9";
+    ctx.fillStyle = "#d5dbc9";
+    ctx.font = "14px Arial";
+    ctx.textAlign = "center";
+    ctx.beginPath();
+    ctx.moveTo(left - 30, top); ctx.lineTo(left - 12, top);
+    ctx.moveTo(left - 30, top + height); ctx.lineTo(left - 12, top + height);
+    ctx.moveTo(left - 22, top); ctx.lineTo(left - 22, top + height);
+    ctx.stroke();
+    ctx.save();
+    ctx.translate(left - 32, top + height / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.fillText(length(total), 0, 0);
+    ctx.restore();
+    const layers = [
+      { size: plate, color: "#5a6672", name: tr("Face", "Face") },
+      { size: channel, color: "#8fc638", name: tr("Canaux", "Channels") },
+      { size: plate, color: "#4a5568", name: tr("Fond", "Bottom") },
+    ];
+    let y = top;
+    ctx.font = "14px Arial";
+    ctx.textAlign = "left";
+    layers.forEach((layer, i) => {
+      const h = height * layer.size / total;
+      ctx.fillStyle = layer.color;
+      ctx.fillRect(left, y, width, h);
+      ctx.strokeStyle = "#d5dbc9";
+      ctx.strokeRect(left, y, width, h);
+      const labelY = 48 + i * 44;
+      ctx.beginPath();
+      ctx.moveTo(left + width, y + h / 2);
+      ctx.lineTo(316, labelY);
+      ctx.lineTo(326, labelY);
+      ctx.stroke();
+      ctx.fillStyle = "#d5dbc9";
+      ctx.fillText(layer.name + " : " + length(layer.size), 332, labelY + 5);
+      y += h;
+    });
   }
 
   function update3D() {
-    if (!currentLayout) return;
+    if (currentMonolith && currentRouting) {
+      if (!$("tab_3d").classList.contains("active")) return;
+      if (!viewerReady) {
+        MMC.viewer3d.init($("view3d"));
+        viewerReady = true;
+      }
+      $("route3d_note").hidden = false;
+      $("route3d_note").textContent = tr(
+        "Vue schématique transparente des trajets dans le monobloc ; ce n'est pas un solide CAO ni une pièce validée pour impression.",
+        "Transparent schematic of paths inside the monolith; this is not a CAD solid or a print-validated part.");
+      $("single_channel_field").hidden = false;
+      $("separation_slider").hidden = true;
+      document.querySelector('label[for="separation_slider"]').hidden = true;
+      document.querySelector(".layer-legend").style.display = "none";
+      MMC.viewer3d.setMonolithPreview(currentRouting, currentDesign.faceWidth, currentDesign.faceHeight,
+        currentDesign.shape === "circle", $("single_channel").checked);
+      MMC.viewer3d.setCut(+$("cut_slider").value / 100);
+      MMC.viewer3d.resize();
+      return;
+    }
+    if (!currentLayout) {
+      if (viewerReady) MMC.viewer3d.clearPart();
+      $("route3d_note").hidden = true;
+      return;
+    }
+    if (!$("tab_3d").classList.contains("active")) return;
+    $("single_channel_field").hidden = true;
+    $("separation_slider").hidden = false;
+    document.querySelector('label[for="separation_slider"]').hidden = false;
     if (!viewerReady) {
       MMC.viewer3d.init($("view3d"));
       viewerReady = true;
     }
-    MMC.viewer3d.setPart(MMC.buildSolids(currentLayout), currentDesign.D);
+    const routingPreview = Boolean(currentRouting);
+    $("route3d_note").hidden = !routingPreview;
+    if (routingPreview) {
+      if (routingSolids && routingSolids.meshes) {
+        $("route3d_note").textContent = tr(
+          "Trois sections CAO expérimentales de même épaisseur, séparables. Bouches ouvertes dans le caisson ; non validées pour la fabrication. Exports désactivés.",
+          "Three equally thick separable experimental CAD sections. Mouths open into the enclosure; not validated for fabrication. Exports are disabled.");
+        const framingSize = Math.max(Math.hypot(currentDesign.faceWidth, currentDesign.faceHeight),
+          currentRouting.depth + 2 * currentRouting.plate);
+        MMC.viewer3d.setPart(routingSolids.meshes, framingSize, true);
+      } else {
+        $("route3d_note").textContent = routingSolids && routingSolids.error
+          ? tr("Échec de la construction CAO : ", "CAD construction failed: ") + routingSolids.error
+          : tr("Construction des sections CAO expérimentales en cours ; trajets théoriques affichés en attendant.",
+               "Building experimental CAD sections; theoretical paths are shown meanwhile.");
+        MMC.viewer3d.setRoutingPreview(currentRouting, currentDesign.faceWidth,
+          currentDesign.faceHeight, currentDesign.shape === "circle");
+        if (!routingSolids) startRoutingSolids();
+      }
+    } else {
+      const framingSize = currentDesign.shape === "circle" ? currentDesign.D :
+        Math.hypot(currentDesign.faceWidth, currentDesign.faceHeight);
+      MMC.viewer3d.setPart(MMC.buildSolids(currentLayout), framingSize);
+    }
+    $("separation_slider").disabled = routingPreview && !(routingSolids && routingSolids.meshes);
+    document.querySelector(".layer-legend").style.display = routingPreview ? "none" : "";
     MMC.viewer3d.setCut(+$("cut_slider").value / 100);
+    MMC.viewer3d.setSeparation(+$("separation_slider").value / 100);
     MMC.viewer3d.resize();
+  }
+
+  async function startRoutingSolids() {
+    const generation = routingGeneration;
+    const design = {
+      mode: currentDesign.mode, shape: currentDesign.shape,
+      faceWidth: currentDesign.faceWidth, faceHeight: currentDesign.faceHeight,
+    };
+    const routing = currentRouting;
+    routingSolids = { loading: true };
+    try {
+      await loadStepResources();
+      if (generation !== routingGeneration) return;
+      const url = URL.createObjectURL(new Blob([globalThis.MMC_STEP_WORKER_SOURCE],
+                                               { type: "text/javascript" }));
+      try {
+        routingWorker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      routingWorker.onmessage = (event) => {
+        if (generation !== routingGeneration) return;
+        routingWorker.terminate();
+        routingWorker = null;
+        routingSolids = event.data.error ? { error: event.data.error } :
+          Array.isArray(event.data.meshes) && event.data.meshes.length === 3
+            ? { meshes: event.data.meshes }
+            : { error: "Invalid CAD preview result." };
+        update3D();
+      };
+      routingWorker.onerror = (event) => {
+        if (generation !== routingGeneration) return;
+        routingWorker.terminate();
+        routingWorker = null;
+        routingSolids = { error: event.message || "CAD worker failed." };
+        update3D();
+      };
+      routingWorker.postMessage({
+        operation: "routing-preview", design, routing, layerCount: 3,
+        binary: globalThis.MMC_OCCT_BASE64,
+      });
+    } catch (error) {
+      if (generation !== routingGeneration) return;
+      routingSolids = { error: error.message };
+      update3D();
+    }
   }
 
   $("cut_slider").addEventListener("input", () => {
     MMC.viewer3d.setCut(+$("cut_slider").value / 100);
   });
+  $("separation_slider").addEventListener("input", () => {
+    MMC.viewer3d.setSeparation(+$("separation_slider").value / 100);
+  });
+  $("single_channel").addEventListener("change", update3D);
+
+  for (const checkbox of document.querySelectorAll(".layer-legend input")) {
+    checkbox.addEventListener("change", () => {
+      MMC.viewer3d.setLayerVisibility(Number(checkbox.dataset.layer), checkbox.checked);
+    });
+  }
 
   /* ------------------------------------------------------------------ */
   /* Tabs                                                                */
@@ -307,7 +882,7 @@
         (b) => b.classList.toggle("active", b === btn));
       document.querySelectorAll(".tab-content").forEach(
         (c) => c.classList.toggle("active", c.id === btn.dataset.tab));
-      if (btn.dataset.tab === "tab_3d" && currentLayout) update3D();
+      if (btn.dataset.tab === "tab_3d" && (currentLayout || currentRouting)) update3D();
     });
   }
 
@@ -328,11 +903,100 @@
     $("stl_note").textContent = tr("Fichier téléchargé.", "File downloaded.");
   });
 
-  document.addEventListener("languagechange", renderResults);
+  function loadStepResources() {
+    if (!stepResources) {
+      const load = (src) => new Promise((resolve, reject) => {
+        const script = document.createElement("script");
+        script.src = src;
+        script.onload = resolve;
+        script.onerror = () => reject(new Error(tr("Impossible de charger le moteur CAO local.",
+                                                  "Could not load the local CAD engine.")));
+        document.head.appendChild(script);
+      });
+      stepResources = Promise.all([load("vendor/occt-worker.js"), load("vendor/occt-binary.js")])
+        .catch((error) => { stepResources = null; throw error; });
+    }
+    return stepResources;
+  }
+
+  $("stepBtn").addEventListener("click", async () => {
+    if (!currentLayout || stepBusy) return;
+    stepBusy = true;
+    const generation = ++stepGeneration;
+    const layout = {
+      design: {
+        mode: currentDesign.mode,
+        shape: currentDesign.shape,
+        nLayers: currentDesign.nLayers,
+        lengths: currentDesign.lengths,
+        D: currentDesign.D,
+        channelWidth: currentDesign.channelWidth,
+        printer: { plate: currentDesign.printer.plate },
+      },
+      placed: currentLayout.placed,
+      slots: currentLayout.slots,
+      mouths: currentLayout.mouths,
+    };
+    const part = $("step_part").value;
+    const d = currentDesign;
+    const filename = `metamaterial-absorber-D${(d.D * 1e3).toFixed(0)}mm-` +
+      `${d.f1.toFixed(0)}-${d.f2.toFixed(0)}Hz-${part}.step`;
+    $("stepBtn").disabled = true;
+    $("step_note").textContent = tr("Génération CAO en cours, cela peut prendre plusieurs minutes…",
+                                    "Generating CAD, this may take several minutes…");
+    try {
+      await loadStepResources();
+      if (generation !== stepGeneration) return;
+      const workerUrl = URL.createObjectURL(new Blob([globalThis.MMC_STEP_WORKER_SOURCE],
+                                                     { type: "text/javascript" }));
+      try {
+        stepWorker = new Worker(workerUrl);
+      } finally {
+        URL.revokeObjectURL(workerUrl);
+      }
+      stepWorker.onmessage = (event) => {
+        stepWorker.terminate();
+        stepWorker = null;
+        stepBusy = false;
+        $("stepBtn").disabled = false;
+        if (event.data.error) {
+          $("step_note").textContent = tr("Échec de l'export STEP : ", "STEP export failed: ") + event.data.error;
+          return;
+        }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([event.data.step], { type: "application/step" }));
+        a.download = filename;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        $("step_note").textContent = tr("Fichier STEP téléchargé.", "STEP file downloaded.");
+      };
+      stepWorker.onerror = (event) => {
+        stepWorker.terminate();
+        stepWorker = null;
+        stepBusy = false;
+        $("stepBtn").disabled = false;
+        $("step_note").textContent = tr("Échec de l'export STEP : ", "STEP export failed: ") + event.message;
+      };
+      stepWorker.postMessage({ layout, part, binary: globalThis.MMC_OCCT_BASE64 });
+    } catch (error) {
+      if (generation !== stepGeneration) return;
+      if (stepWorker) stepWorker.terminate();
+      stepWorker = null;
+      stepBusy = false;
+      $("stepBtn").disabled = false;
+      $("step_note").textContent = tr("Échec de l'export STEP : ", "STEP export failed: ") + error.message;
+    }
+  });
+
+  document.addEventListener("languagechange", () => {
+    updateUnitLabels();
+    renderResults();
+  });
 
   /* First run */
   document.addEventListener("DOMContentLoaded", () => {
+    updateUnitLabels();
     $("status").textContent = tr("Calcul en cours…", "Computing…");
-    setTimeout(runDesign, 60);
+    debounceTimer = setTimeout(runDesign, 60);
   });
 })();

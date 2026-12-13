@@ -38,7 +38,7 @@
     return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
   }
 
-  function subPolyline(pts, s, s0, s1) {
+  function subPolyline(pts, s, s0, s1, minEndSegment) {
     let i0 = s.findIndex((v) => v >= s0);
     let i1 = s.findIndex((v) => v >= s1);
     if (i1 < 0) i1 = s.length - 1;
@@ -50,6 +50,13 @@
     const out = [p0];
     for (let i = i0; i < i1; i++) out.push(pts[i]);
     out.push(p1);
+    while (out.length > 2 && Math.hypot(out[1][0] - out[0][0], out[1][1] - out[0][1]) < minEndSegment) {
+      out.splice(1, 1);
+    }
+    while (out.length > 2 && Math.hypot(out[out.length - 1][0] - out[out.length - 2][0],
+                                        out[out.length - 1][1] - out[out.length - 2][1]) < minEndSegment) {
+      out.splice(out.length - 2, 1);
+    }
     return out;
   }
 
@@ -84,17 +91,23 @@
     const w = design.channelWidth;
     const t = printer.wall;
     const pitch = w + t;
-    const ROut = design.D / 2 - rim - w / 2;
-    const RIn = hub + w / 2;
-    if (ROut <= RIn) throw new Error("Disc too small for the spiral.");
+    const width = design.faceWidth || design.D;
+    const height = design.faceHeight || design.D;
+    const shortest = Math.min(width, height);
+    const ratio = Math.max(width, height) / shortest;
+    const ROut = shortest / 2 - rim - w / 2;
+    const RIn = Math.max(hub + w / 2, ratio * pitch);
+    if (ROut <= RIn) throw new Error("Face too small or too elongated for the spiral.");
 
-    const pts = spiralTrack(ROut, RIn, pitch);
+    const pts = spiralTrack(ROut, RIn, pitch).map(([x, y]) =>
+      [x * width / shortest, y * height / shortest]);
     const s = cumLen(pts);
     const track = s[s.length - 1];
 
     const lengths = design.lengths.slice().sort((a, b) => b - a);
     const warnings = [];
-    const needed = lengths.reduce((a, b) => a + b, 0) + lengths.length * t;
+    const gap = t + w;
+    const needed = lengths.reduce((a, b) => a + b, 0) + Math.max(0, lengths.length - 1) * gap;
     if (needed > track) {
       warnings.push({ code: "trackOverflow", needed: needed, track: track });
     }
@@ -103,11 +116,11 @@
     let cursor = 0, used = 0;
     for (const L of lengths) {
       if (cursor + L > track) break;
-      const sub = subPolyline(pts, s, cursor, cursor + L);
+      const sub = subPolyline(pts, s, cursor, cursor + L, w / 2);
       slots.push(bufferPolyline(sub, w));
       mouths.push(sub[0]);
       used += L;
-      cursor += L + t;
+      cursor += L + gap;
     }
     return { design: design, slots: slots, mouths: mouths,
              trackLength: track, usedLength: used,

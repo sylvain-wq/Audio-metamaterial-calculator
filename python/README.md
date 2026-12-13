@@ -1,6 +1,9 @@
 # Moteur de calcul — absorbeurs à métamatériaux
 
-Prototype Python du futur générateur web (« diamètre + bande de fréquences → pièce imprimable »).
+**Archive historique** : ce prototype Python conserve les anciens modes et
+ne représente pas le calculateur web actuel, qui dimensionne un absorbeur
+ouvert sur l'air du caisson à partir de la surface de sa face. Les exemples et
+résultats ci-dessous décrivent uniquement l'ancien prototype.
 
 ## Fichiers
 

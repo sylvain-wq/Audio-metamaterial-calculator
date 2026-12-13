@@ -12,7 +12,7 @@
 (function (global) {
   "use strict";
   const MMC = global.MMC || (typeof require !== "undefined"
-    ? require("./layout.js") : null);
+    ? require("./export-validation.js") : null);
   const earcutFn = global.earcut || (typeof require !== "undefined"
     ? require("../vendor/earcut.min.js") : null);
 
@@ -46,6 +46,12 @@
     const h = side / 2;
     return [[cx - h, cy - h], [cx + h, cy - h],
             [cx + h, cy + h], [cx - h, cy + h]];
+  }
+
+  function facePolygon(design) {
+    if (!design.shape || design.shape === "circle") return circlePolygon(design.D / 2);
+    const x = design.faceWidth / 2, y = design.faceHeight / 2;
+    return [[-x, -y], [x, -y], [x, y], [-x, y]];
   }
 
   /* Extrude a polygon with holes from z0 to z1. Appends triangles
@@ -86,8 +92,7 @@
     const design = layout.design;
     const printer = design.printer || MMC.DEFAULT_PRINTER;
     const w = design.channelWidth;
-    const R = design.D / 2;
-    const disc = circlePolygon(R);
+    const disc = facePolygon(design);
 
     let z = 0;
     const bottom = [];
@@ -108,6 +113,7 @@
 
   /* Build the full part. Returns an ArrayBuffer with binary STL (mm). */
   function buildSTL(layout) {
+    MMC.validateExportLayout(layout);
     const tris = [];
     for (const solid of buildSolids(layout)) {
       tris.push.apply(tris, solid.tris);

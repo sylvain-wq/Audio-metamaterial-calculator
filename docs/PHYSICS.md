@@ -41,7 +41,16 @@ $\mathrm{Im}\,k \le 0$), $Z_c = \sqrt{\rho_\mathrm{eff} K_\mathrm{eff}}$.
 
 The number of modes is chosen adaptively,
 $N_\mathrm{modes} \ge 4\sqrt{\omega_{max}/\nu}\,a/\pi$, which keeps the
-sum converged at all audio frequencies.
+sum converged at all audio frequencies. The calculation now samples design
+bands up to 20 kHz, but its predictions above 12 kHz have not been
+experimentally validated. Diffraction and coupling at the junctions are not
+included in this one-dimensional model.
+
+The plane-wave approximation cannot represent transverse acoustic modes.
+For a rigid square channel of side $w$, its first transverse cutoff is
+approximately $c_0/(2w)$. The application
+warns when the requested band reaches this cutoff; predictions
+below the cutoff are not thereby validated.
 
 A **loss factor** $\ell$ multiplies $\mathrm{Im}(k)$ to model extra
 dissipation: FDM surface roughness ($\ell \approx 1.2$–$2$) or foam
@@ -56,9 +65,11 @@ $$Z_\mathrm{surf} = \Big(\sum_n \frac{\phi_n}{Z_n}\Big)^{-1} + R_s Z_0,
 \qquad R = \frac{Z_\mathrm{surf} - Z_0}{Z_\mathrm{surf} + Z_0},
 \qquad \alpha = 1 - |R|^2$$
 
-where $\phi_n$ is each mouth's fraction of the reference area (the duct
-cross-section in duct mode, the panel face in panel mode) and $R_s$ an
-optional thin resistive screen (normalized flow resistance).
+where $\phi_n = w^2/S$ is each square mouth's fraction of the absorber face
+area $S$ and $R_s$ is an optional thin resistive screen (normalized flow
+resistance; zero in the current designer). Thus $\phi_\mathrm{total}=Nw^2/S$.
+This ideal normal-incidence panel model does not model enclosure modes, driver
+coupling, the absorber's location or the sound field inside the enclosure.
 
 ## 4. Tuning rule (Yang / Sheng 2017)
 
@@ -71,6 +82,10 @@ $$f_n = f_1\,\exp\!\Big(\frac{2\varphi\,(n-1)}{N}\Big), \qquad
 0.982). The fundamentals cover about a 5:1 ratio; the $3f$, $5f$…
 overtones of the longest channels extend the band upward
 ($f_N/f_1$ up to ~14 in Yang's samples).
+
+Channel lengths are limited to at least three channel widths. When this
+limit increases a length above the quarter-wave target, the reported tuning
+is calculated from the resulting length and a warning is displayed.
 
 ## 5. Causality limit
 
@@ -85,10 +100,11 @@ $$d_\mathrm{min} = \frac{|\ln(1-A)|\,(\lambda_1 - \lambda_2)}{4\pi^2}
 \cdot \frac{B_\mathrm{eff}}{B_0}, \qquad
 \frac{B_\mathrm{eff}}{B_0} \approx \frac{1}{\phi}.$$
 
-Rule of thumb from Yang's measured samples:
-$d \cdot f_\mathrm{low} \approx 4400$ cm·Hz. The calculator surfaces this
-limit so impossible requests fail loudly, with an explanation, instead of
-producing a part that cannot work.
+The calculator uses the illustrative assumption $B_\mathrm{eff}/B_0=1/0.8$
+for this flat-target estimate. It is not derived from the designed opening
+fraction and is not a proven minimum for the real enclosure. The layer count
+and thickness used in its warning are also packing estimates, not the
+experimental 3D route's actual dimensions.
 
 ## 6. Critical coupling (channel sizing)
 
@@ -107,10 +123,27 @@ and keeps the best predicted band-average absorption.
 
 ## 7. Folding
 
+The default monolithic prototype searches a limited grid of channel counts and
+widths. Each path is assigned an isolated footprint and folds across successive
+levels of one block. It selects the shallowest tested route reaching the ideal
+mean panel target, or reports and displays the best tested acoustic candidate
+if none does. The 3D view is a schematic of centrelines, not a validated solid.
+The acoustic model does not account for bends, connections between levels or
+the enclosure; the search is not a proof of globally minimal thickness.
+
+With the monolithic prototype disabled:
 Channels are laid along an Archimedean spiral of pitch (width + wall)
 running from the rim to the hub. Each channel occupies an exact arc-length
 segment, closed by a partition wall, with a square mouth through the face
-plate at the segment start. Published folded designs show effective
+plate at the segment start. Extra spacing is reserved for the square mouths.
+Export is disabled if a mouth intersects another mouth or channel; this is
+not a complete connectivity or manufacturing validation. An experimental 3D
+preview uses isolated orthogonal centrelines rather than the spiral, then cuts
+their square sweeps from three CAD sections. Some small test designs have been
+checked for channel continuity and solid validity, but the sections are not
+validated for manufacture. Their mouths open into the enclosure; there is no
+separate feed. The one-dimensional acoustic model does not model the bends.
+Published folded designs show effective
 acoustic lengths within ~1–3 % of the centerline length (corner cutting
 roughly cancels the end correction); calibrate with a printed sample if
 you need exact peak placement.

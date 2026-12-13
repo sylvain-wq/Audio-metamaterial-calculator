@@ -1,12 +1,9 @@
 ﻿/*
  * Audio Metamaterial Calculator â€” parametric designer.
  *
- * Port of generator.py. Two modes:
- *  - 'duct'  : absorber terminating a duct (KEF-MAT-like). Impedance is
- *              matched to the duct cross-section; the disc diameter only
- *              provides folding room.
- *  - 'panel' : normal-incidence panel (Yang-2017-like). A supercell of N
- *              unique channels tiles the face.
+ * The absorber is exposed to the air inside a loudspeaker enclosure.
+ * Its acoustic score is an ideal normal-incidence panel approximation, not
+ * a prediction of the coupled enclosure and driver.
  */
 (function (global) {
   "use strict";
@@ -22,14 +19,36 @@
     maxHeight: 0.25,      // max print height [m]
     packing: 0.6,         // serpentine layer fill efficiency
   };
+  const UNCONSTRAINED_MIN_WIDTH = 1e-3;
+  const MAX_CHANNELS = 1000;
+
+  function channelFootprints(shape, width, height, w, wall, columns, limit = Infinity) {
+    const pitch = w + wall;
+    const footprintWidth = (columns - 1) * pitch + w;
+    const rim = 0.0016;
+    const cells = [];
+    for (let y = -height / 2 + rim + w / 2;
+         y <= height / 2 - rim - w / 2 + 1e-12; y += pitch) {
+      for (let x = -width / 2 + rim + footprintWidth / 2;
+           x <= width / 2 - rim - footprintWidth / 2 + 1e-12; x += columns * pitch) {
+        if (shape === "circle" &&
+            Math.hypot(Math.abs(x) + footprintWidth / 2, Math.abs(y) + w / 2) > width / 2 - rim) continue;
+        cells.push({ x, y });
+        if (cells.length >= limit) return cells;
+      }
+    }
+    return cells;
+  }
 
   function tunedLengths(f1, f2, n, phiD, dl, w, air) {
     const fn = [], lengths = [];
     for (let i = 0; i < n; i++) {
       let f = f1 * Math.exp(2 * phiD * i / n);
       if (f > f2) f = f2;
-      fn.push(f);
-      lengths.push(Math.max(MMC.quarterWaveLength(f, dl, air), 3 * w));
+      const nominal = MMC.quarterWaveLength(f, dl, air);
+      const length = Math.max(nominal, 3 * w);
+      fn.push(nominal < length ? air.c0 / (4 * (length + dl)) : f);
+      lengths.push(length);
     }
     return { fn: fn, lengths: lengths };
   }
@@ -48,75 +67,97 @@
     return c ? s / c : 0;
   }
 
+  function channelWidths(opt) {
+    if (opt.channelWidth) return [opt.channelWidth];
+    const minWidth = opt.enforcePrinterConstraints !== false
+      ? Object.assign({}, DEFAULT_PRINTER, opt.printer || {}).minChannel
+      : UNCONSTRAINED_MIN_WIDTH;
+    if (!Number.isFinite(minWidth) || minWidth <= 0) {
+      throw new Error("Invalid printer dimensions or packing efficiency.");
+    }
+    const widths = [];
+    for (let w = minWidth; w <= 6.01e-3; w += 0.5e-3) widths.push(w);
+    return widths;
+  }
+
+  function restoreDesign(design, air = AIR) {
+    design.absorption = function (freqs) {
+      return MMC.arrayAbsorption(freqs, this.channelWidth, this.lengths,
+        this.phiEach, this.endCorrection, this.lossFactor, 0, air);
+    };
+    return design;
+  }
+
   /*
    * designAbsorber(options) -> design object
-   * options: {f1, f2, mode, D, ductDiameter, ATarget, channelWidth, N,
-   *           phiD, lossFactor, printer}
+   * options: {f1, f2, mode, shape, D, faceWidth, faceHeight, ATarget, channelWidth, N,
+   *           phiD, lossFactor, printer, enforcePrinterConstraints}
    */
-  function designAbsorber(opt) {
+  function designAbsorber(opt, candidateWidths) {
     const air = opt.air || AIR;
     const printer = Object.assign({}, DEFAULT_PRINTER, opt.printer || {});
-    const mode = opt.mode || "panel";
+    const enforcePrinterConstraints = opt.enforcePrinterConstraints !== false;
+    const mode = opt.mode || "enclosure";
+    if (mode !== "enclosure") throw new Error("Only enclosure absorbers are supported.");
     const f1 = opt.f1, f2 = opt.f2;
-    const D = opt.D || 0.10;
-    const ATarget = opt.ATarget || 0.90;
-    const phiD = opt.phiD || 0.832;
-    const lossFactor = opt.lossFactor || 1.0;
+    if (![f1, f2, printer.wall, printer.plate].every(Number.isFinite) ||
+        f1 <= 0 || f2 <= f1 || f2 > 20000 || printer.wall <= 0 || printer.plate <= 0 ||
+        (opt.channelWidth !== undefined &&
+          (!Number.isFinite(opt.channelWidth) || opt.channelWidth < 0))) {
+      throw new Error("Invalid frequencies or channel dimensions.");
+    }
+    if (![printer.minChannel, printer.packing, printer.bed, printer.maxHeight]
+          .every((value) => Number.isFinite(value) && value > 0) || printer.packing > 1) {
+      throw new Error("Invalid printer dimensions or packing efficiency.");
+    }
+    const shape = opt.shape || "circle";
+    if (!["circle", "square", "rectangle"].includes(shape)) {
+      throw new Error("Unsupported face shape.");
+    }
+    const diameter = opt.D === undefined ? 0.10 : opt.D;
+    const width = shape === "circle" ? diameter : opt.faceWidth;
+    const height = shape === "rectangle" ? opt.faceHeight : width;
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
+      throw new Error("Face dimensions must be positive finite numbers.");
+    }
+    const D = Math.max(width, height);
+    const ATarget = opt.ATarget === undefined ? 0.90 : opt.ATarget;
+    const phiD = opt.phiD === undefined ? 0.832 : opt.phiD;
+    const lossFactor = opt.lossFactor === undefined ? 1.0 : opt.lossFactor;
+    if (!Number.isFinite(ATarget) || ATarget <= 0 || ATarget >= 1 ||
+        !Number.isFinite(phiD) || phiD <= 0 ||
+        !Number.isFinite(lossFactor) || lossFactor <= 0) {
+      throw new Error("Invalid acoustic parameters.");
+    }
     const warnings = [];
 
-    const discArea = Math.PI * D * D / 4;
+    const faceArea = shape === "circle" ? Math.PI * D * D / 4 : width * height;
     const dMin = MMC.causalMinThicknessFlat(f1, f2, ATarget, 1 / 0.8, air);
 
-    const probe = linspace(f1 * 0.85, Math.min(f2 * 1.15, 12000), 500);
+    const probe = linspace(f1 * 0.85, Math.min(f2 * 1.15, 20000), 500);
     const band = probe.map((f) => f >= f1 && f <= f2);
 
-    let widths;
+    const widths = candidateWidths === undefined ? channelWidths(opt) : candidateWidths;
     if (opt.channelWidth) {
-      widths = [opt.channelWidth];
-      if (opt.channelWidth < printer.minChannel) {
+      if (enforcePrinterConstraints && opt.channelWidth < printer.minChannel) {
         warnings.push({ code: "channelBelowPrintable", w: opt.channelWidth, min: printer.minChannel });
-      }
-    } else {
-      widths = [];
-      for (let w = printer.minChannel; w <= 6.01e-3; w += 0.5e-3) {
-        widths.push(w);
       }
     }
 
     let best = null;
-
-    if (mode === "duct") {
-      if (!opt.ductDiameter) throw new Error("duct mode requires ductDiameter");
-      const SRef = Math.PI * opt.ductDiameter * opt.ductDiameter / 4;
-      for (const w of widths) {
-        for (const sigma of linspace(0.4, 1.0, 7)) {
-          const n = opt.N ? opt.N
-            : Math.max(4, Math.round(sigma * SRef / (w * w)));
-          const phiTot = n * w * w / SRef;
-          if (phiTot > 1.2) continue;
-          const rEff = w / Math.sqrt(Math.PI);
-          const dl = MMC.endCorrection(rEff, Math.min(phiTot, 1.0));
-          const t = tunedLengths(f1, f2, n, phiD, dl, w, air);
-          const phiEach = new Array(n).fill(w * w / SRef);
-          const alpha = MMC.arrayAbsorption(probe, w, t.lengths, phiEach,
-                                            dl, lossFactor, 0, air);
-          const score = mean(alpha, band);
-          if (!best || score > best.score) {
-            best = { score, w, n, phiTot, fn: t.fn, lengths: t.lengths,
-                     dl, phiEach };
-          }
-          if (opt.N) break;
-        }
-      }
-    } else {
-      for (const w of widths) {
-        const cell = w + printer.wall;
-        const phiTot = (w / cell) * (w / cell);
-        const n = opt.N || 32;
+    for (const w of widths) {
+      const capacity = channelFootprints(shape, width, height, w, printer.wall, 1, MAX_CHANNELS).length;
+      const counts = opt.N === undefined
+        ? Array.from(new Set([0.25, 0.5, 0.75, 1].map((fraction) =>
+          Math.max(4, Math.round(capacity * fraction)))))
+        : [opt.N];
+      for (const n of counts) {
+        if (!Number.isInteger(n) || n < 1 || n > capacity) continue;
+        const phiTot = n * w * w / faceArea;
         const rEff = w / Math.sqrt(Math.PI);
         const dl = MMC.endCorrection(rEff, phiTot);
         const t = tunedLengths(f1, f2, n, phiD, dl, w, air);
-        const phiEach = new Array(n).fill(phiTot / n);
+        const phiEach = new Array(n).fill(w * w / faceArea);
         const alpha = MMC.arrayAbsorption(probe, w, t.lengths, phiEach,
                                           dl, lossFactor, 0, air);
         const score = mean(alpha, band);
@@ -127,16 +168,22 @@
       }
     }
 
-    if (!best) {
-      throw new Error("No valid configuration: enlarge the disc, the duct " +
-                      "or the frequency band.");
-    }
+    if (!best) throw new Error("No channel configuration fits the absorber face.");
     const w = best.w, cell = w + printer.wall;
     const sumLen = best.lengths.reduce((a, b) => a + b, 0);
 
-    let nLayers, thickness, supercell = null;
-    if (mode === "duct") {
-      const perLayer = printer.packing * discArea / cell;
+    if (f2 > 12000) warnings.push({ code: "highFrequencyModel" });
+    const channelCutoff = air.c0 / (2 * w);
+    if (f2 >= channelCutoff) warnings.push({ code: "channelModeCutoff", cutoff: channelCutoff });
+    const limitedTunings = best.fn.filter((f, i) => {
+      const requested = Math.min(f1 * Math.exp(2 * phiD * i / best.n), f2);
+      return f < requested * (1 - 1e-10);
+    }).length;
+    if (limitedTunings) warnings.push({ code: "lengthClamped", count: limitedTunings });
+
+    let nLayers, thickness;
+    {
+      const perLayer = printer.packing * faceArea / cell;
       nLayers = Math.max(1, Math.ceil(sumLen / perLayer));
       thickness = nLayers * cell + printer.wall + 2 * printer.plate;
       const maxLen = Math.max.apply(null, best.lengths);
@@ -144,33 +191,17 @@
         warnings.push({ code: "longestExceedsLayer", maxLen: maxLen,
                         perLayer: perLayer });
       }
-      const dEquiv = sumLen * w * w /
-        (Math.PI * opt.ductDiameter * opt.ductDiameter / 4);
-      if (dEquiv < dMin && best.score >= ATarget) {
-        warnings.push({ code: "belowCausalDuct", dEquiv: dEquiv,
-                        dMin: dMin });
-      }
-    } else {
-      const side = Math.ceil(Math.sqrt(best.n));
-      supercell = side * cell;
-      const volume = sumLen * w * w;
-      thickness = volume / (printer.packing * supercell * supercell) +
-        2 * printer.plate;
-      nLayers = Math.max(1, Math.round(thickness / cell));
-      if (discArea / (supercell * supercell) < 1) {
-        warnings.push({ code: "faceSmallerSupercell", supercell: supercell });
-      }
       if (thickness < dMin && best.score >= ATarget) {
         warnings.push({ code: "belowCausalPanel", thickness: thickness,
                         dMin: dMin });
       }
     }
 
-    if (thickness > printer.maxHeight) {
+    if (enforcePrinterConstraints && thickness > printer.maxHeight) {
       warnings.push({ code: "tooTall", thickness: thickness,
                       maxHeight: printer.maxHeight });
     }
-    if (D > printer.bed) {
+    if (enforcePrinterConstraints && D > printer.bed) {
       warnings.push({ code: "tooWide", D: D, bed: printer.bed });
     }
     if (best.score < ATarget) {
@@ -178,9 +209,8 @@
                       target: ATarget });
     }
 
-    return {
-      mode: mode, D: D, f1: f1, f2: f2,
-      ductDiameter: opt.ductDiameter || null,
+    return restoreDesign({
+      mode: mode, shape: shape, D: D, faceWidth: width, faceHeight: height, f1: f1, f2: f2,
       channelWidth: w,
       frequencies: best.fn,
       lengths: best.lengths,
@@ -191,19 +221,16 @@
       dMinCausal: dMin,
       nLayers: nLayers,
       thickness: thickness,
-      supercell: supercell,
       score: best.score,
       warnings: warnings,
       printer: printer,
-      absorption: function (freqs) {
-        return MMC.arrayAbsorption(freqs, this.channelWidth, this.lengths,
-                                   this.phiEach, this.endCorrection,
-                                   this.lossFactor, 0, air);
-      },
-    };
+    }, air);
   }
 
   MMC.DEFAULT_PRINTER = DEFAULT_PRINTER;
+  MMC.channelFootprints = channelFootprints;
+  MMC.channelWidths = channelWidths;
+  MMC.restoreDesign = restoreDesign;
   MMC.designAbsorber = designAbsorber;
   if (typeof module !== "undefined" && module.exports) {
     module.exports = MMC;
