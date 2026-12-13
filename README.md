@@ -66,11 +66,10 @@ stack; schematic centrelines and a plate-by-plate progress indicator remain visi
 while it builds. The indicated outer
 envelope volume is not the displaced or effective acoustic volume.
 The model does not include bends, layer connections, leaks or the enclosure.
-The default example uses a 220 mm face, 80–500 Hz, 1.6 mm walls, 2 mm bases,
-a 305 mm bed and no depth limit. It yields 44 discs at 440 mm total depth.
+The default example uses a 220 mm face, 800–1,600 Hz, 1.6 mm walls, 2 mm bases,
+a 305 mm bed and no depth limit. It yields six plates at 54 mm total depth.
 Its ideal panel absorption is not a
-predicted speaker-box response, and the outer envelope occupies considerable
-cabinet space.
+predicted speaker-box response, and the outer envelope occupies cabinet space.
 
 The monolithic prototype and the earlier spiral and section exporters remain
 in the codebase for research but are not exposed by the current interface.
