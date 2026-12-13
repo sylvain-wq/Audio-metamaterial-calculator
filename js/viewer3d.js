@@ -9,10 +9,11 @@
   "use strict";
 
   let renderer = null, scene = null, camera = null, controls = null;
-  let partGroup = null, totalHeight = 1;
+  let partGroup = null, pinGroup = null, totalHeight = 1;
   let routingSlice = null;
   let canvasEl = null, animating = false;
   let cutFraction = 1, separation = 0, separationDistance = 0;
+  let discStack = false, frameExtent = 1;
 
   const LAYER_COLORS = [0x4a5568, 0x8fc638, 0x5a6672];
   const layerVisibility = [true, true, true];
@@ -83,6 +84,14 @@
   }
 
   function clearPart() {
+    if (pinGroup) {
+      scene.remove(pinGroup);
+      pinGroup.traverse((o) => {
+        if (o.geometry) o.geometry.dispose();
+        if (o.material) o.material.dispose();
+      });
+      pinGroup = null;
+    }
     if (routingSlice) {
       scene.remove(routingSlice.mesh);
       routingSlice.mesh.geometry.dispose();
@@ -100,12 +109,13 @@
   }
 
   /* Load the solids produced by MMC.buildSolids (metres -> mm). */
-  function setPart(solids, diameterM, allVisible) {
+  function setPart(solids, diameterM, allVisible, isDiscStack = false, pinPositions = null) {
     clearPart();
+    discStack = isDiscStack;
     partGroup = new THREE.Group();
     let zMax = 0;
     solids.forEach((solid, i) => {
-      const zOffset = (i - 1) * 0.03;
+      const zOffset = discStack ? 0 : (i - 1) * 0.03;
       let geometry;
       if (solid.positions) {
         zMax = Math.max(zMax, solid.z1 * 1000 + zOffset);
@@ -133,13 +143,37 @@
     });
     totalHeight = zMax;
     scene.add(partGroup);
+    if (discStack && pinPositions) {
+      pinGroup = new THREE.Group();
+      for (let i = 0; i < solids.length - 1; i++) {
+        for (const [x, y] of pinPositions) {
+          const geometry = new THREE.CylinderGeometry(1.5, 1.5, 4, 24);
+          geometry.rotateX(Math.PI / 2);
+          const material = new THREE.MeshPhongMaterial({
+            color: 0xffc857,
+            clippingPlanes: [new THREE.Plane(new THREE.Vector3(0, 0, -1), 1)],
+          });
+          const pin = new THREE.Mesh(geometry, material);
+          pin.position.set(x, y, solids[i].z1 * 1000);
+          pin.userData.interfaceIndex = i;
+          pin.userData.baseZ = solids[i].z1 * 1000;
+          pinGroup.add(pin);
+        }
+      }
+      scene.add(pinGroup);
+    }
 
-    const R = (diameterM * 1000) / 2;
-    separationDistance = R * 1.2;
+    const R = (discStack ? Math.max(diameterM * 1000, totalHeight) : diameterM * 1000) / 2;
+    frameExtent = Math.max(diameterM * 1000, totalHeight);
+    separationDistance = discStack ? diameterM * 1300 : R * 1.2;
     camera.near = Math.max(0.1, R / 10);
-    camera.far = Math.max(2000, R * 20);
+    camera.far = Math.max(2000, (frameExtent + (solids.length - 1) * separationDistance) * 10);
     camera.updateProjectionMatrix();
-    camera.position.set(R * 1.6, -R * 1.9, R * 1.9);
+    if (discStack) {
+      camera.position.set(R * 2.56, -R * 3.04, totalHeight / 2 + R * 3.04);
+    } else {
+      camera.position.set(R * 1.6, -R * 1.9, R * 1.9);
+    }
     controls.target.set(0, 0, totalHeight / 2);
     reframeSeparation(0, separation);
     updateLayers();
@@ -147,6 +181,7 @@
 
   function setRoutingPreview(routing, faceWidth, faceHeight, circular) {
     clearPart();
+    discStack = false;
     partGroup = new THREE.Group();
     const positions = [];
     function segment(a, b) {
@@ -198,6 +233,7 @@
 
   function setMonolithPreview(routing, faceWidth, faceHeight, circular, singleChannel) {
     clearPart();
+    discStack = false;
     partGroup = new THREE.Group();
     const positions = [], colors = [];
     function segment(a, b, color) {
@@ -253,7 +289,10 @@
     const target = controls.target;
     const position = camera.position;
     const shift = (partGroup.children.length - 1) * separationDistance * (next - previous) / 2;
-    const scale = (1 + next * 0.9) / (1 + previous * 0.9);
+    const scale = discStack
+      ? (frameExtent + (partGroup.children.length - 1) * separationDistance * next) /
+        (frameExtent + (partGroup.children.length - 1) * separationDistance * previous)
+      : (1 + next * 0.9) / (1 + previous * 0.9);
     target.z += shift;
     position.z += shift;
     position.x = target.x + (position.x - target.x) * scale;
@@ -267,9 +306,16 @@
     const cut = cutFraction >= 1 ? totalHeight + 0.01 : Math.max(totalHeight * cutFraction, 0.02);
     partGroup.children.forEach((mesh, i) => {
       const offset = i * separationDistance * separation;
-      mesh.position.z = (i - 1) * 0.03 + offset;
+      mesh.position.z = (discStack ? 0 : (i - 1) * 0.03) + offset;
       mesh.material.clippingPlanes[0].constant = cut + offset;
     });
+    if (pinGroup) {
+      pinGroup.children.forEach((pin) => {
+        const offset = pin.userData.interfaceIndex * separationDistance * separation;
+        pin.position.z = pin.userData.baseZ + offset;
+        pin.material.clippingPlanes[0].constant = cut + offset;
+      });
+    }
   }
 
   /* fraction 1 = whole part, 0 = bottom only. */

@@ -20,13 +20,15 @@ class Mesh {
   constructor(geometry, material) {
     this.geometry = geometry;
     this.material = material;
-    this.position = {};
+    this.position = { set(x, y, z) { this.x = x; this.y = y; this.z = z; } };
+    this.userData = {};
   }
 }
 class Geometry {
   setAttribute(name, value) { this[name] = value; }
   setIndex() {}
   computeVertexNormals() {}
+  rotateX() {}
   dispose() {}
 }
 class Material {
@@ -50,7 +52,7 @@ const context = {
   MMC: require("../js/route3d.js"),
   earcut: require("../vendor/earcut.min.js"),
   THREE: {
-    Scene, Group, Mesh, LineSegments: Mesh, BufferGeometry: Geometry,
+    Scene, Group, Mesh, LineSegments: Mesh, BufferGeometry: Geometry, CylinderGeometry: Geometry,
     MeshPhongMaterial: Material, LineBasicMaterial: Material,
     AmbientLight: Light, DirectionalLight: Light, PerspectiveCamera: Camera,
     WebGLRenderer: Renderer, OrbitControls: Controls, Plane,
@@ -137,6 +139,38 @@ viewer.setSeparation(1);
 assert.ok(group.children[1].position.z > group.children[0].position.z);
 viewer.clearPart();
 
+viewer.setSeparation(0);
+const discs = Array.from({ length: 40 }, (_, i) => ({
+  positions: new Float32Array([0, 0, i * 8, 1, 0, i * 8, 0, 1, (i + 1) * 8]),
+  indices: new Uint32Array([0, 1, 2]), z1: (i + 1) * 0.008,
+}));
+viewer.setPart(discs, 0.22, true, true);
+group = scene.children.find((child) => child instanceof Group);
+assert.equal(group.children.length, 40);
+assert.ok(group.children.every((mesh) => mesh.visible && mesh.position.z === 0),
+  "assembled discs use their original CAD positions without extra gaps");
+const initialTarget = camera.position.z;
+viewer.setSeparation(1);
+assert.ok(Math.abs(group.children[1].position.z - 286) < 1e-8);
+assert.ok(Math.abs(group.children[39].position.z - 39 * 286) < 1e-8);
+assert.ok(camera.position.z > initialTarget);
+assert.ok(camera.far > 320 + 39 * 286, "camera accommodates the complete exploded stack");
+viewer.setCut(0.5);
+assert.ok(Math.abs(group.children[39].material.clippingPlanes[0].constant - (160 + 39 * 286)) < 1e-8);
+viewer.setSeparation(0);
+assert.ok(group.children.every((mesh) => mesh.position.z === 0));
+viewer.clearPart();
+
+viewer.setPart(discs.slice(0, 3), 0.22, true, true, [[1, 2], [3, 4], [5, 6]]);
+const pinGroup = scene.children.filter((child) => child instanceof Group)[1];
+assert.equal(pinGroup.children.length, 6, "three alignment pins are shown at each interface");
+assert.equal(pinGroup.children[3].position.z, 16);
+viewer.setSeparation(1);
+assert.ok(Math.abs(pinGroup.children[3].position.z - (16 + 286)) < 1e-8,
+  "pins follow the lower disc in the exploded view");
+viewer.clearPart();
+assert.ok(!scene.children.includes(pinGroup), "changing the preview removes the pins");
+
 const THREE = require(path.join(__dirname, "..", "vendor", "three.min.js"));
 const documentEvents = {};
 const canvasEvents = {};
@@ -176,4 +210,36 @@ assert.ok(horizontal.distanceTo(initial) > 0.1, "horizontal drag orbits the disc
 documentEvents.pointermove(event(150, 150));
 assert.ok(Math.abs(orbit.object.position.z - horizontal.z) > 0.1, "vertical drag changes the viewing height");
 documentEvents.pointerup(event(150, 150));
+for (let i = 0; i < 200; i++) orbit.update();
+
+realContext.MMC.viewer3d.setPart(discs, 0.22, true, true);
+function projectedDiscs(gap) {
+  orbit.object.updateMatrixWorld();
+  return discs.map((_, i) => {
+    const points = [];
+    for (let j = 0; j < 32; j++) {
+      const angle = j * 2 * Math.PI / 32;
+      for (const z of [i * 8 + i * gap, (i + 1) * 8 + i * gap]) {
+        points.push(new THREE.Vector3(110 * Math.cos(angle), 110 * Math.sin(angle), z)
+          .project(orbit.object));
+      }
+    }
+    return {
+      minY: Math.min(...points.map((p) => p.y)),
+      maxY: Math.max(...points.map((p) => p.y)),
+      maxX: Math.max(...points.map((p) => Math.abs(p.x))),
+    };
+  });
+}
+let projected = projectedDiscs(0);
+assert.ok(projected.every((p) => p.minY >= -1 && p.maxY <= 1 && p.maxX <= 1),
+  "assembled stack fits the camera viewport");
+realContext.MMC.viewer3d.setSeparation(1);
+projected = projectedDiscs(286);
+assert.ok(projected.every((p) => p.minY >= -1 && p.maxY <= 1 && p.maxX <= 1),
+  "exploded stack fits the camera viewport");
+for (let i = 1; i < projected.length; i++) {
+  assert.ok(projected[i].minY > projected[i - 1].maxY,
+    `exploded discs ${i} and ${i + 1} must be individually visible from the default camera angle: ${projected[i].minY} > ${projected[i - 1].maxY}`);
+}
 console.log("3D layer visibility and orbit checks passed.");

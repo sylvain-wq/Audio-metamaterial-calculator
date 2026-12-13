@@ -123,16 +123,23 @@ and keeps the best predicted band-average absorption.
 
 ## 7. Folding
 
-The default monolithic prototype searches a limited grid of channel counts and
-widths. Each path is assigned an isolated footprint and folds across successive
-levels of one block. It selects the shallowest tested route reaching the ideal
-mean panel target, or reports and displays the best tested acoustic candidate
-if none does. The 3D view is a schematic of centrelines, not a validated solid.
-The acoustic model does not account for bends, connections between levels or
-the enclosure; the search is not a proof of globally minimal thickness.
+The active assembled-disc routing reserves two adjacent lanes for each
+channel and joins successive layers at their ends. It recalculates the
+acoustic response from the routed centreline lengths; when a target would end
+inside an inter-disc transition, the path instead stops in the preceding
+groove. This does not model bend or transition impedance, leakage, glue,
+surface roughness beyond the assumed loss factor, or the cabinet. The disc
+count and depth arise from a bounded search rather than a global optimum.
+The 3D interface can show either the experimental disc CAD meshes or the
+schematic centrelines. Neither is evidence of physical printability or sealing.
 
-With the monolithic prototype disabled:
-Channels are laid along an Archimedean spiral of pitch (width + wall)
+The earlier monolithic prototype, retained in the code but not exposed in the
+interface, searches a limited grid of channel counts and widths. Each path is
+assigned an isolated footprint and folds across successive levels of one block.
+It selects the shallowest tested route reaching the ideal mean panel target, or
+the best tested acoustic candidate if none does.
+
+In the earlier spiral prototype, channels are laid along an Archimedean spiral of pitch (width + wall)
 running from the rim to the hub. Each channel occupies an exact arc-length
 segment, closed by a partition wall, with a square mouth through the face
 plate at the segment start. Extra spacing is reserved for the square mouths.

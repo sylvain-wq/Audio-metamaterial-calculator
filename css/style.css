@@ -135,6 +135,41 @@ body {
 
 /* ---------------------------------------------------------------- */
 
+.tool-selector {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 12px 24px;
+    margin: 24px 30px 0;
+    padding: 14px 18px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+}
+
+.tool-selector legend {
+    padding: 0 6px;
+    font-weight: 600;
+}
+
+.tool-selector label {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+}
+
+.tool-selector input {
+    accent-color: var(--accent);
+}
+
+.diffusion-panel {
+    margin: 30px;
+}
+
+.content[hidden],
+.diffusion-panel[hidden] {
+    display: none;
+}
+
 .content {
     display: grid;
     grid-template-columns: minmax(300px, 0.65fr) minmax(0, 1.35fr);
@@ -449,7 +484,43 @@ canvas {
     margin: 10px auto;
 }
 
+.disc-view-layout {
+    display: grid;
+    grid-template-columns: minmax(150px, 190px) minmax(0, 1fr);
+    gap: 18px;
+    align-items: start;
+}
+
+.disc-view-controls label,
+.disc-view-controls small {
+    display: block;
+    margin-bottom: 8px;
+}
+
+.disc-view-controls small {
+    color: var(--muted);
+}
+
+.disc-view-controls input,
+.disc-view-controls select {
+    width: 100%;
+    padding: 9px;
+    margin-bottom: 16px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: #0c0e0d;
+    color: var(--text);
+    font: inherit;
+}
+
+.disc-view-controls[hidden],
+#disc_face_canvas[hidden],
+#maze[hidden] {
+    display: none;
+}
+
 .viewer3d-container {
+    position: relative;
     border: 1px solid var(--border);
     border-radius: 4px;
     background: #0b0d0b;
@@ -459,6 +530,60 @@ canvas {
 .viewer3d-container canvas {
     width: 100%;
     margin: 0;
+}
+
+.viewer-mode {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px 14px;
+    max-width: calc(100% - 24px);
+    padding: 8px 12px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    background: #111312eb;
+    font-size: 0.82rem;
+}
+
+.viewer-mode label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+}
+
+.viewer-mode input {
+    accent-color: var(--accent);
+}
+
+.viewer-progress {
+    position: absolute;
+    right: 0;
+    bottom: 0;
+    left: 0;
+    padding: 14px 18px;
+    background: linear-gradient(transparent, #0b0d0bf2 30%);
+    color: var(--text);
+    font-size: 0.85rem;
+    pointer-events: none;
+}
+
+.viewer-progress[hidden] {
+    display: none;
+}
+
+.viewer-progress label {
+    display: block;
+    margin-bottom: 6px;
+}
+
+.viewer-progress progress {
+    display: block;
+    width: 100%;
+    height: 8px;
+    accent-color: var(--accent);
 }
 
 .cut-control {
@@ -527,6 +652,7 @@ canvas {
     border-top: 1px solid var(--border);
 }
 
+.export-row[hidden] { display: none; }
 .export-row small {
     color: var(--muted);
     font-size: 0.82rem;
@@ -548,4 +674,8 @@ canvas {
 @media (max-width: 1000px) {
     .header { padding: 70px 24px 40px; }
     .content { grid-template-columns: 1fr; }
+}
+
+@media (max-width: 600px) {
+    .disc-view-layout { grid-template-columns: 1fr; }
 }

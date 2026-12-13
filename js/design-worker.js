@@ -2,8 +2,14 @@
 
 self.onmessage = ({ data }) => {
   try {
-    if (data.operation === "monolith") {
-      const result = MMC.optimizeMonolith(data.options, data.widths, data.counts);
+    if (data.operation === "disc-stack-widths") {
+      self.postMessage({ widths: MMC.feasibleDiscStackWidths(data.options, data.counts) });
+      return;
+    }
+    if (data.operation === "monolith" || data.operation === "disc-stack") {
+      const result = data.operation === "disc-stack"
+        ? MMC.optimizeDiscStack(data.options, data.widths, data.counts)
+        : MMC.optimizeMonolith(data.options, data.widths, data.counts);
       for (const candidate of [result.best, result.bestAttempt]) {
         if (candidate) delete candidate.design.absorption;
       }

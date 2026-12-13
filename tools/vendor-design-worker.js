@@ -3,7 +3,8 @@ const fs = require("node:fs");
 const path = require("node:path");
 
 const root = path.join(__dirname, "..");
-const source = ["engine.js", "generator.js", "stacked-routing.js", "monolith-optimizer.js", "design-worker.js"]
+const source = ["engine.js", "generator.js", "stacked-routing.js", "monolith-optimizer.js",
+  "disc-stack-routing.js", "design-worker.js"]
   .map((file) => fs.readFileSync(path.join(root, "js", file), "utf8"))
   .join("\n");
 fs.writeFileSync(path.join(root, "vendor", "design-worker.js"),

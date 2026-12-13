@@ -8,6 +8,7 @@
   let currentLayout = null;
   let currentRouting = null;
   let currentMonolith = false;
+  let currentDiscStack = false;
   let debounceTimer = null;
   let viewerReady = false;
   let stepWorker = null;
@@ -17,10 +18,18 @@
   let routingWorker = null;
   let routingGeneration = 0;
   let routingSolids = null;
+  let discViewWorker = null;
+  let discViewGeneration = 0;
+  let discViewState = null;
   let designGeneration = 0;
   let designJob = null;
-  const lengthIds = ["discD", "faceWidth", "faceHeight", "chw",
-                     "minch", "wall", "plate", "bed"];
+  let designPending = true;
+  let manualWidth = null;
+  let manualWidths = [];
+  let manualWidthsKey = null;
+  let manualWidthStatus = "pending";
+  const lengthIds = ["discD", "faceWidth", "faceHeight",
+                     "minch", "wall", "plate", "bed", "stack_depth"];
   const lengthFields = MMCUnits.createLengthFields(
     Object.fromEntries(lengthIds.map((id) => [id, $(id)])));
   const lengthUnit = () => document.querySelector('input[name="length_unit"]:checked').value;
@@ -35,21 +44,43 @@
     return lengthUnit() === "mm" ? (value * 100).toFixed(0) + " cm" : length(value);
   }
 
+  const manualWidthMode = () =>
+    document.querySelector('input[name="channel_width_mode"]:checked').value === "manual";
+
+  function updateChannelWidthControl() {
+    const slider = $("channel_width_slider");
+    $("channel_width_manual").hidden = !manualWidthMode();
+    slider.disabled = manualWidthStatus !== "ready" || !manualWidths.length;
+    if (manualWidthStatus === "ready" && manualWidths.length) {
+      slider.max = manualWidths.length - 1;
+      slider.value = manualWidths.indexOf(manualWidth);
+      const selected = length(manualWidth);
+      $("channel_width_value").textContent = selected;
+      slider.setAttribute("aria-valuetext", selected);
+      $("channel_width_note").textContent = tr(
+        `Largeurs compatibles testées : de ${length(manualWidths[0])} à ${length(manualWidths[manualWidths.length - 1])}, par pas de 0,5 mm ; les valeurs incompatibles sont omises. Vérifiez le tranchage et l'impression.`,
+        `Tested compatible widths: ${length(manualWidths[0])} to ${length(manualWidths[manualWidths.length - 1])}, in 0.5 mm steps; incompatible values are omitted. Check slicing and printing.`);
+    } else {
+      $("channel_width_value").textContent = "";
+      slider.removeAttribute("aria-valuetext");
+      $("channel_width_note").textContent = manualWidthStatus === "pending"
+        ? tr("Vérification des largeurs possibles…", "Checking possible widths…")
+        : tr("Aucune largeur disponible : vérifiez les paramètres et le message d'erreur.",
+             "No width available: check the settings and error message.");
+    }
+  }
+
   function updateUnitLabels() {
     for (const label of document.querySelectorAll(".length-unit")) {
       label.textContent = "(" + unitLabel() + ")";
     }
     $("unconstrained_note").textContent = tr(
-      $("monolith_enabled").checked
-        ? `Prototype : largeurs automatiques ${length(0.004)}, ${length(0.006)} ou ${length(0.008)} ; recherche limitée à 256 canaux. La largeur minimale est respectée si les contraintes sont activées.`
-        : `Sans limites d'imprimante : optimisation de ${length(0.001)} à ${length(0.006)} (maximum 1 000 canaux). Parois : ${length(0.0008)} ; plaques : ${length(0.0012)}.`,
-      $("monolith_enabled").checked
-        ? `Prototype: automatic widths ${length(0.004)}, ${length(0.006)} or ${length(0.008)}; search limited to 256 channels. The minimum width applies when printer constraints are enabled.`
-        : `Without printer limits: optimization from ${length(0.001)} to ${length(0.006)} (maximum 1,000 channels). Walls: ${length(0.0008)}; plates: ${length(0.0012)}.`);
+      `Prototype : largeurs automatiques ${length(0.004)}, ${length(0.006)} ou ${length(0.008)} ; recherche limitée à 256 canaux. La largeur minimale est respectée si les contraintes sont activées.`,
+      `Prototype: automatic widths ${length(0.004)}, ${length(0.006)} or ${length(0.008)}; search limited to 256 channels. The minimum width applies when printer constraints are enabled.`);
     $("wall_note").textContent = tr(
       `${length(0.0008)} = deux passes de buse ${length(0.0004)}.`,
       `${length(0.0008)} = two passes of a ${length(0.0004)} nozzle.`);
-    $("unconstrained_note").hidden = $("printer_enabled").checked && !$("monolith_enabled").checked;
+    updateChannelWidthControl();
   }
 
   for (const radio of document.querySelectorAll('input[name="length_unit"]')) {
@@ -117,13 +148,16 @@
     monolithNoTarget: () => tr(
       "Aucun candidat testé n'atteint la cible : le meilleur candidat acoustique parmi les trajets calculés est affiché.",
       "No tested candidate reaches the target: the best acoustic candidate among the calculated paths is shown."),
+    discStackPreview: () => tr(
+      "Disques expérimentaux : vérifiez chaque STL dans le trancheur et testez l'étanchéité. Le modèle ignore les coudes, les jonctions et le caisson. Le dégagement et la ventilation du haut-parleur restent à vérifier.",
+      "Experimental discs: inspect each STL in the slicer and test for leaks. The model omits bends, junctions and the enclosure. Driver clearance and ventilation must be checked."),
   };
 
   /* ------------------------------------------------------------------ */
   /* Auto-update wiring                                                  */
   /* ------------------------------------------------------------------ */
-  const INPUT_IDS = ["shape", "f1", "f2", "discD", "faceWidth", "faceHeight", "loss", "chw",
-                     "minch", "wall", "plate", "bed"];
+  const INPUT_IDS = ["shape", "f1", "f2", "discD", "faceWidth", "faceHeight", "loss",
+                     "minch", "wall", "plate", "bed", "stack_depth"];
   const FREQ_MIN = 50, FREQ_MAX = 20000, SLIDER_STEPS = 1000;
   const toSlider = (f) => SLIDER_STEPS * Math.log(f / FREQ_MIN) / Math.log(FREQ_MAX / FREQ_MIN);
   const toFrequency = (v) => Math.round(FREQ_MIN * Math.pow(FREQ_MAX / FREQ_MIN, v / SLIDER_STEPS));
@@ -187,14 +221,34 @@
     scheduleUpdate();
   });
   $("parallel_enabled").addEventListener("change", scheduleUpdate);
-  $("monolith_enabled").addEventListener("change", () => {
-    updateUnitLabels();
-    scheduleUpdate();
+  for (const radio of document.querySelectorAll('input[name="channel_width_mode"]')) {
+    radio.addEventListener("change", () => {
+      if (manualWidthMode() && manualWidth === null && currentDesign) {
+        manualWidth = currentDesign.channelWidth;
+      }
+      updateChannelWidthControl();
+      scheduleUpdate();
+    });
+  }
+  $("channel_width_slider").addEventListener("input", () => {
+    manualWidth = manualWidths[+$("channel_width_slider").value];
+    updateChannelWidthControl();
+    scheduleUpdate(true);
   });
+  for (const radio of document.querySelectorAll('input[name="tool_mode"]')) {
+    radio.addEventListener("change", () => {
+      const absorption = radio.value === "absorption" && radio.checked;
+      $("absorption_panel").hidden = !absorption;
+      $("absorption_intro").hidden = !absorption;
+      $("absorption_footer").hidden = !absorption;
+      $("diffusion_panel").hidden = absorption;
+      if (absorption && viewerReady) MMC.viewer3d.resize();
+    });
+  }
 
-  function optimizeInWorkers(options, monolith) {
+  function optimizeInWorkers(options, monolith, discStack) {
     return new Promise((resolve, reject) => {
-      const widths = monolith ? MMC.monolithWidths(options) : MMC.channelWidths(options);
+      const widths = monolith || discStack ? MMC.monolithWidths(options) : MMC.channelWidths(options);
       if (!widths.length) {
         reject(new Error("No channel configuration fits the absorber face."));
         return;
@@ -232,7 +286,7 @@
               finish(new Error(data.error));
               return;
             }
-            if (monolith) {
+            if (monolith || discStack) {
               if (!data.result || !Number.isInteger(data.result.tested)) {
                 finish(new Error("Invalid optimization worker result."));
                 return;
@@ -241,7 +295,10 @@
               if (++completed === count) {
                 const merged = MMC.mergeMonolithResults(results, options.ATarget === undefined ? 0.9 : options.ATarget);
                 const candidate = merged.best || merged.bestAttempt;
-                if (!candidate) finish(new Error("No channel configuration fits the absorber face."));
+                if (!candidate) finish(new Error(discStack && options.maxStackDepth
+                  ? tr("Aucun trajet testé ne respecte la surface et la profondeur maximale.",
+                       "No tested path meets the face and maximum depth constraints.")
+                  : "No channel configuration fits the absorber face."));
                 else {
                   MMC.restoreDesign(candidate.design, options.air);
                   finish(null, { ...candidate, feasible: merged.feasible });
@@ -269,7 +326,7 @@
           };
           worker.onmessageerror = () => finish(new Error("Invalid optimization worker message."));
           worker.postMessage({ options, widths: subset,
-            operation: monolith ? "monolith" : "design", counts: MMC.MONOLITH_COUNTS });
+            operation: discStack ? "disc-stack" : monolith ? "monolith" : "design", counts: MMC.MONOLITH_COUNTS });
         }
       } catch (error) {
         finish(error);
@@ -279,18 +336,26 @@
     });
   }
 
-  function scheduleUpdate() {
+  function scheduleUpdate(fromWidthSlider = false) {
     clearTimeout(debounceTimer);
     designGeneration++;
     if (designJob) designJob.cancel();
+    if (manualWidthMode() && fromWidthSlider !== true) {
+      manualWidthStatus = "pending";
+      updateChannelWidthControl();
+    }
     routingGeneration++;
     if (routingWorker) routingWorker.terminate();
     routingWorker = null;
     routingSolids = null;
+    clearDiscView();
+    designPending = true;
+    updateDiscProgress();
     currentDesign = null;
     currentLayout = null;
     currentRouting = null;
     currentMonolith = false;
+    currentDiscStack = false;
     if (viewerReady) MMC.viewer3d.clearPart();
     $("summary").hidden = true;
     $("warnings").innerHTML = "";
@@ -311,6 +376,8 @@
     }
     $("stlBtn").disabled = true;
     $("stepBtn").disabled = true;
+    $("discBtn").disabled = true;
+    $("disc_export").hidden = false;
     $("status").textContent = tr("Calcul en cours…", "Computing…");
     debounceTimer = setTimeout(runDesign, 450);
   }
@@ -322,6 +389,53 @@
       plate: lengthFields.readMm("plate") * 1e-3,
       bed: lengthFields.readMm("bed") * 1e-3,
     };
+  }
+
+  function findManualWidths(options) {
+    if (!$("parallel_enabled").checked) {
+      return Promise.resolve(MMC.feasibleDiscStackWidths(options, MMC.MONOLITH_COUNTS));
+    }
+    return new Promise((resolve, reject) => {
+      let worker, url;
+      let settled = false;
+      function finish(error, widths) {
+        if (settled) return;
+        settled = true;
+        if (worker) worker.terminate();
+        if (designJob && designJob.worker === worker) designJob = null;
+        if (error) reject(error); else resolve(widths);
+      }
+      try {
+        if (typeof globalThis.MMC_DESIGN_WORKER_SOURCE !== "string") {
+          throw new Error("Local optimization worker source is missing.");
+        }
+        url = URL.createObjectURL(new Blob([globalThis.MMC_DESIGN_WORKER_SOURCE],
+          { type: "text/javascript" }));
+        worker = new Worker(url);
+        designJob = { worker, cancel: () => finish(new Error("Calculation cancelled.")) };
+        worker.onmessage = ({ data }) => {
+          if (!data || data.error) {
+            finish(new Error(data && data.error ? data.error : "Invalid width search result."));
+          } else if (!Array.isArray(data.widths) || data.widths.some((width, index) =>
+            !Number.isFinite(width) || width < 0.001 || width > 0.008 ||
+            (index > 0 && width <= data.widths[index - 1]))) {
+            finish(new Error("Invalid width search result."));
+          } else {
+            finish(null, data.widths);
+          }
+        };
+        worker.onerror = (event) => {
+          event.preventDefault();
+          finish(new Error(event.message || "Width search worker failed."));
+        };
+        worker.onmessageerror = () => finish(new Error("Invalid width search worker message."));
+        worker.postMessage({ operation: "disc-stack-widths", options, counts: MMC.MONOLITH_COUNTS });
+      } catch (error) {
+        finish(error);
+      } finally {
+        if (url) URL.revokeObjectURL(url);
+      }
+    });
   }
 
   async function runDesign() {
@@ -352,11 +466,10 @@
         }
         opt.printer = readPrinter();
       }
-      if (!["chw", "loss"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
-        throw new Error(tr("La largeur des canaux et le facteur de pertes doivent respecter les limites indiquées.",
-                           "Channel width and loss factor must be within the specified limits."));
+      if ($("loss").value === "" || !$("loss").validity.valid) {
+        throw new Error(tr("Le facteur de pertes doit respecter les limites indiquées.",
+                           "Loss factor must be within the specified limits."));
       }
-      if (+$("chw").value > 0) opt.channelWidth = lengthFields.readMm("chw") * 1e-3;
       if (!["f1", "f2"].every((id) => $(id).value !== "" && $(id).validity.valid)) {
         throw new Error(tr("Les fréquences doivent respecter les limites indiquées.",
                            "Frequencies must be within the specified limits."));
@@ -366,49 +479,95 @@
                            "f2 must be well above f1."));
       }
 
-      const monolith = $("monolith_enabled").checked;
+      const monolith = false;
+      const discStack = true;
+      if (discStack) {
+        if (shape !== "circle") throw new Error(tr("Les disques assemblés exigent une face circulaire.", "Assembled discs require a circular face."));
+        if ($("stack_depth").value === "" || !$("stack_depth").validity.valid) {
+          throw new Error(tr("La profondeur maximale est invalide.", "Maximum depth is invalid."));
+        }
+        opt.maxStackDepth = lengthFields.readMm("stack_depth") * 1e-3;
+      }
+      if (manualWidthMode()) {
+        const key = JSON.stringify(opt);
+        if (key !== manualWidthsKey) {
+          const widths = await findManualWidths(opt);
+          if (generation !== designGeneration) return;
+          manualWidths = widths;
+          manualWidthsKey = key;
+        }
+        if (!manualWidths.length) {
+          throw new Error(tr(
+            "Aucune largeur testée ne respecte les paramètres de routage, la profondeur et le plateau.",
+            "No tested width meets the routing, depth and print bed constraints."));
+        }
+        const desired = manualWidth === null ? 0.004 : manualWidth;
+        manualWidth = manualWidths.reduce((best, width) =>
+          Math.abs(width - desired) < Math.abs(best - desired) ? width : best);
+        manualWidthStatus = "ready";
+        updateChannelWidthControl();
+        opt.channelWidth = manualWidth;
+      }
       let candidate;
       if ($("parallel_enabled").checked) {
         try {
-          candidate = await optimizeInWorkers(opt, monolith);
+          candidate = await optimizeInWorkers(opt, monolith, discStack);
         } catch (error) {
           if (generation !== designGeneration) return;
-          if (error.message === "No channel configuration fits the absorber face.") throw error;
+          if (error.message === "No channel configuration fits the absorber face." ||
+              (discStack && error.message === tr(
+                "Aucun trajet testé ne respecte la surface et la profondeur maximale.",
+                "No tested path meets the face and maximum depth constraints."))) throw error;
           throw new Error(tr("Calcul parallèle impossible ; désactivez-le pour réessayer : ",
                              "Parallel calculation failed; disable it to retry: ") + error.message);
         }
       } else {
-        if (monolith) {
-          const result = MMC.optimizeMonolith(opt, MMC.monolithWidths(opt), MMC.MONOLITH_COUNTS);
+        if (monolith || discStack) {
+          const result = discStack
+            ? MMC.optimizeDiscStack(opt, MMC.monolithWidths(opt), MMC.MONOLITH_COUNTS)
+            : MMC.optimizeMonolith(opt, MMC.monolithWidths(opt), MMC.MONOLITH_COUNTS);
           const chosen = result.best || result.bestAttempt;
-          if (!chosen) throw new Error("No channel configuration fits the absorber face.");
+          if (!chosen) throw new Error(discStack && opt.maxStackDepth
+            ? tr("Aucun trajet testé ne respecte la surface et la profondeur maximale.",
+                 "No tested path meets the face and maximum depth constraints.")
+            : "No channel configuration fits the absorber face.");
           candidate = { ...chosen, feasible: result.feasible };
         } else {
           candidate = MMC.designAbsorber(opt);
         }
       }
       if (generation !== designGeneration) return;
-      currentMonolith = monolith;
-      currentDesign = monolith ? candidate.design : candidate;
+      currentMonolith = monolith || discStack;
+      currentDiscStack = discStack;
+      currentDesign = currentMonolith ? candidate.design : candidate;
       const warnings = currentDesign.warnings.slice();
       currentRouting = null;
 
-      if (monolith) {
+      if (currentMonolith) {
         currentRouting = candidate.route;
         currentLayout = null;
         const irrelevant = ["longestExceedsLayer", "belowCausalPanel", "tooTall"];
         for (let i = warnings.length - 1; i >= 0; i--) {
           if (irrelevant.includes(warnings[i].code)) warnings.splice(i, 1);
         }
-        if (opt.enforcePrinterConstraints && currentRouting.totalHeight > currentDesign.printer.maxHeight) {
+        if (monolith && opt.enforcePrinterConstraints && currentRouting.totalHeight > currentDesign.printer.maxHeight) {
           warnings.push({ code: "tooTall", thickness: currentRouting.totalHeight,
             maxHeight: currentDesign.printer.maxHeight });
         }
-        warnings.push({ code: "monolithPreview" });
+        warnings.push({ code: discStack ? "discStackPreview" : "monolithPreview" });
         if (!candidate.feasible) warnings.push({ code: "monolithNoTarget" });
         $("stlBtn").disabled = true;
         $("stepBtn").disabled = true;
         $("stl_note").textContent = "";
+        if (discStack) {
+          $("disc_export").hidden = false;
+          $("disc_index").max = currentRouting.discCount;
+          $("disc_index").value = 1;
+          $("disc_view_index").max = currentRouting.discCount;
+          $("disc_view_index").value = 1;
+          $("discBtn").disabled = false;
+          $("disc_note").textContent = "";
+        }
       } else {
         currentLayout = MMC.layoutDisc(currentDesign);
         warnings.push.apply(warnings, currentLayout.warnings);
@@ -433,15 +592,23 @@
       }
       currentDesign.uiWarnings = warnings;
 
+      designPending = false;
       renderResults();
       $("status").textContent = "";
     } catch (e) {
       if (generation !== designGeneration) return;
+      if (manualWidthMode() && manualWidthStatus === "pending") {
+        manualWidthStatus = "unavailable";
+        updateChannelWidthControl();
+      }
       currentDesign = null;
       currentLayout = null;
       currentRouting = null;
+      designPending = false;
+      updateDiscProgress();
       $("stlBtn").disabled = true;
       $("stepBtn").disabled = true;
+      $("discBtn").disabled = true;
       if (viewerReady) MMC.viewer3d.clearPart();
       $("summary").hidden = true;
       $("warnings").innerHTML = "";
@@ -495,16 +662,18 @@
       tr("Accords          : ", "Tuning           : ") +
       `${d.frequencies[0].toFixed(0)} – ` +
       `${d.frequencies[d.frequencies.length - 1].toFixed(0)} Hz` +
-      tr(" (fondamentaux, espacement log)", " (fundamentals, log-spaced)"),
+      (currentDiscStack ? tr(" (fondamentaux approximatifs)", " (approximate fundamentals)") :
+        tr(" (fondamentaux, espacement log)", " (fundamentals, log-spaced)")),
       tr("Borne théorique (incidence normale) : ", "Theoretical bound (normal incidence) : ") +
       length(d.dMinCausal) +
       tr(" minimum pour une absorption plate",
          " minimum for flat absorption"),
       currentMonolith
-        ? tr("Monobloc expérimental : ", "Experimental monolith: ") +
+        ? (currentDiscStack ? tr("Disques assemblés : ", "Assembled discs: ") :
+          tr("Monobloc expérimental : ", "Experimental monolith: ")) +
           length(currentRouting.totalHeight) +
-          tr(" de profondeur, ", " deep, ") + currentRouting.layerCount +
-          tr(" niveaux de trajet", " path levels")
+          tr(" de profondeur, ", " deep, ") + (currentDiscStack ? currentRouting.discCount : currentRouting.layerCount) +
+          (currentDiscStack ? tr(" disques", " discs") : tr(" niveaux de trajet", " path levels"))
         : (d.nLayers > 1
           ? tr("Estimation du modèle (hors trajet 3D) : ", "Model estimate (not the 3D path) : ")
           : tr("Pièce estimée    : ", "Estimated part   : ")) +
@@ -513,6 +682,11 @@
       tr("α moyen idéal du panneau : ", "Ideal mean panel α : ") +
       d.score.toFixed(3) + tr(" sur la bande", " over the band"),
     ];
+    if (currentDiscStack) {
+      const litres = Math.PI * (d.D / 2) ** 2 * currentRouting.totalHeight * 1000;
+      lines.push(tr("Volume enveloppe : ", "Envelope volume: ") + litres.toFixed(2) +
+        tr(" L (cylindre extérieur, non corrigé des canaux)", " L (outer cylinder, channels not subtracted)"));
+    }
     $("summary").textContent = lines.join("\n");
     $("summary").hidden = false;
   }
@@ -587,10 +761,108 @@
     ctx.lineWidth = 1;
   }
 
+  function clearDiscView() {
+    discViewGeneration++;
+    if (discViewWorker) discViewWorker.terminate();
+    discViewWorker = null;
+    discViewState = null;
+    MMC.discFaceView.clear();
+  }
+
+  function updateDiscFace() {
+    const input = $("disc_view_index");
+    const index = Number(input.value) - 1;
+    if (input.value === "" || !input.validity.valid || !Number.isInteger(index) ||
+        index < 0 || index >= currentRouting.discCount) {
+      clearDiscView();
+      $("mazeInfo").textContent = tr("Numéro de disque invalide.", "Invalid disc number.");
+      return;
+    }
+    if (!$("tab_maze").classList.contains("active")) return;
+    const cached = routingSolids && routingSolids.meshes && routingSolids.meshes[index];
+    if (cached && (!discViewState || discViewState.mesh !== cached)) {
+      clearDiscView();
+      discViewState = { index, mesh: cached };
+    }
+    if (!discViewState || discViewState.index !== index) {
+      clearDiscView();
+      discViewState = { index, loading: true };
+      startDiscFace(index);
+    }
+    if (discViewState.loading) {
+      $("mazeInfo").textContent = tr("Construction CAO du disque en cours…", "Building the disc CAD view…");
+    } else if (discViewState.error) {
+      $("mazeInfo").textContent = tr("Échec de la vue du disque : ", "Disc view failed: ") + discViewState.error;
+    } else {
+      try {
+        MMC.discFaceView.show($("disc_face_canvas"), discViewState.mesh, currentDesign.D, $("disc_view_face").value);
+        $("mazeInfo").textContent = tr(
+          "Vue CAO dans l'orientation assemblée : les zones plus profondes sont assombries ; les pions séparés ne sont pas représentés.",
+          "CAD view in assembled orientation: deeper areas are darker; separate pins are not shown.");
+      } catch (error) {
+        clearDiscView();
+        discViewState = { index, error: error.message || String(error) };
+        $("mazeInfo").textContent = tr("Échec de la vue du disque : ", "Disc view failed: ") + discViewState.error;
+      }
+    }
+  }
+
+  async function startDiscFace(index) {
+    const generation = discViewGeneration;
+    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth };
+    const routing = currentRouting;
+    try {
+      await loadStepResources();
+      if (generation !== discViewGeneration) return;
+      const url = URL.createObjectURL(new Blob([globalThis.MMC_STEP_WORKER_SOURCE],
+        { type: "text/javascript" }));
+      try {
+        discViewWorker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      const worker = discViewWorker;
+      function finish(result) {
+        if (generation !== discViewGeneration) return;
+        worker.terminate();
+        discViewWorker = null;
+        discViewState = { index, ...result };
+        if (currentDiscStack && currentRouting) updateDiscFace();
+      }
+      worker.onmessage = ({ data }) => {
+        if (data && data.error) finish({ error: data.error });
+        else if (data && data.mesh && data.mesh.positions && data.mesh.indices &&
+                 data.mesh.positions.length && data.mesh.indices.length) finish({ mesh: data.mesh });
+        else finish({ error: "Invalid CAD disc view result." });
+      };
+      worker.onerror = (event) => {
+        event.preventDefault();
+        finish({ error: event.message || "CAD worker failed." });
+      };
+      worker.onmessageerror = () => finish({ error: "Invalid CAD disc view message." });
+      worker.postMessage({ operation: "disc-stack-face-preview", design, routing, index,
+        binary: globalThis.MMC_OCCT_BASE64 });
+    } catch (error) {
+      if (generation !== discViewGeneration) return;
+      if (discViewWorker) discViewWorker.terminate();
+      discViewWorker = null;
+      discViewState = { index, error: error.message || String(error) };
+      updateDiscFace();
+    }
+  }
+
   function drawMaze(layout) {
     const cv = $("maze"), ctx = cv.getContext("2d");
     ctx.fillStyle = "#0c0e0d";
     ctx.fillRect(0, 0, cv.width, cv.height);
+    $("disc_view_controls").hidden = !currentDiscStack;
+    $("disc_face_canvas").hidden = !currentDiscStack;
+    cv.hidden = currentDiscStack;
+    if (currentDiscStack && currentRouting) {
+      $("side_view").hidden = true;
+      updateDiscFace();
+      return;
+    }
     if (currentMonolith && currentRouting) {
       const d = currentDesign, route = currentRouting;
       const S = Math.min((cv.width - 80) / d.faceWidth, (cv.height - 80) / d.faceHeight);
@@ -602,7 +874,7 @@
       if (d.shape === "circle") ctx.arc(cv.width / 2, cv.height / 2, d.faceWidth * S / 2, 0, 2 * Math.PI);
       else ctx.rect(tx(-d.faceWidth / 2), ty(d.faceHeight / 2), d.faceWidth * S, d.faceHeight * S);
       ctx.stroke();
-      const z = route.totalHeight - route.plate - route.width / 2;
+      const z = (currentDiscStack ? route.pathHeight : route.totalHeight) - route.plate - route.width / 2;
       ctx.strokeStyle = "#a5cf2d";
       ctx.lineWidth = Math.max(1, route.width * S / 3);
       for (const channel of route.channels) {
@@ -748,7 +1020,75 @@
     });
   }
 
+  function updateDiscProgress() {
+    const loading = currentDiscStack && $("viewer_mode_parts").checked &&
+      routingSolids && routingSolids.loading;
+    $("disc_progress_container").hidden = !loading && !designPending;
+    if (designPending && !loading) {
+      $("disc_progress").removeAttribute("value");
+      $("disc_progress_label").textContent = tr(
+        "Calcul de la conception en cours…", "Calculating the design…");
+      return;
+    }
+    if (!loading) return;
+    const { completed, total } = routingSolids;
+    const percent = Math.floor(completed * 100 / total);
+    $("disc_progress").max = total;
+    $("disc_progress").value = completed;
+    $("disc_progress_label").textContent = tr(
+      `Construction de la vue 3D : ${completed}/${total} disques (${percent} %)`,
+      `Building the 3D view: ${completed}/${total} discs (${percent}%)`);
+  }
+
   function update3D() {
+    updateDiscProgress();
+    if (currentDiscStack && currentRouting) {
+      if (!$("tab_3d").classList.contains("active")) return;
+      if (!viewerReady) {
+        MMC.viewer3d.init($("view3d"));
+        viewerReady = true;
+      }
+      $("route3d_note").hidden = false;
+      if ($("viewer_mode_paths").checked) {
+        $("route3d_note").textContent = tr(
+          "Vue théorique des trajets : lignes centrales schématiques, pas des parois ni des pièces imprimables.",
+          "Theoretical path view: schematic centrelines, not walls or printable parts.");
+        $("single_channel_field").hidden = false;
+        $("separation_slider").hidden = true;
+        $("separation_slider").disabled = true;
+        document.querySelector('label[for="separation_slider"]').hidden = true;
+        document.querySelector(".layer-legend").style.display = "none";
+        MMC.viewer3d.setMonolithPreview(currentRouting, currentDesign.faceWidth,
+          currentDesign.faceHeight, true, $("single_channel").checked);
+        MMC.viewer3d.setCut(+$("cut_slider").value / 100);
+        MMC.viewer3d.resize();
+        return;
+      }
+      $("single_channel_field").hidden = true;
+      $("separation_slider").hidden = false;
+      document.querySelector('label[for="separation_slider"]').hidden = false;
+      document.querySelector(".layer-legend").style.display = "none";
+      if (routingSolids && routingSolids.meshes) {
+        $("route3d_note").textContent = tr(
+          "Disques CAO assemblés ; utilisez le curseur pour les séparer. L'impression et l'étanchéité restent à vérifier.",
+          "Assembled CAD discs; use the slider to separate them. Printability and sealing still require verification.");
+        $("separation_slider").disabled = false;
+        MMC.viewer3d.setPart(routingSolids.meshes, currentDesign.D, true, true, routingSolids.pins);
+        MMC.viewer3d.setCut(+$("cut_slider").value / 100);
+        MMC.viewer3d.setSeparation(+$("separation_slider").value / 100);
+      } else {
+        $("separation_slider").disabled = true;
+        $("route3d_note").textContent = routingSolids && routingSolids.error
+          ? tr("Échec de la construction CAO : ", "CAD construction failed: ") + routingSolids.error
+          : tr("Construction des disques CAO en cours ; trajets schématiques affichés en attendant.",
+               "Building CAD discs; schematic paths are shown meanwhile.");
+        MMC.viewer3d.setMonolithPreview(currentRouting, currentDesign.faceWidth, currentDesign.faceHeight, true, false);
+        MMC.viewer3d.setCut(+$("cut_slider").value / 100);
+        if (!routingSolids) startDiscStackSolids();
+      }
+      MMC.viewer3d.resize();
+      return;
+    }
     if (currentMonolith && currentRouting) {
       if (!$("tab_3d").classList.contains("active")) return;
       if (!viewerReady) {
@@ -757,8 +1097,10 @@
       }
       $("route3d_note").hidden = false;
       $("route3d_note").textContent = tr(
-        "Vue schématique transparente des trajets dans le monobloc ; ce n'est pas un solide CAO ni une pièce validée pour impression.",
-        "Transparent schematic of paths inside the monolith; this is not a CAD solid or a print-validated part.");
+        currentDiscStack ? "Vue schématique des trajets assemblés ; chaque STL doit être vérifié avant impression." :
+          "Vue schématique transparente des trajets dans le monobloc ; ce n'est pas un solide CAO ni une pièce validée pour impression.",
+        currentDiscStack ? "Schematic assembled paths; each STL must be checked before printing." :
+          "Transparent schematic of paths inside the monolith; this is not a CAD solid or a print-validated part.");
       $("single_channel_field").hidden = false;
       $("separation_slider").hidden = true;
       document.querySelector('label[for="separation_slider"]').hidden = true;
@@ -811,6 +1153,69 @@
     MMC.viewer3d.setCut(+$("cut_slider").value / 100);
     MMC.viewer3d.setSeparation(+$("separation_slider").value / 100);
     MMC.viewer3d.resize();
+  }
+
+  async function startDiscStackSolids() {
+    const generation = routingGeneration;
+    const design = { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth };
+    const routing = currentRouting;
+    const meshes = new Array(routing.discCount);
+    let completed = 0;
+    routingSolids = { loading: true, completed: 0, total: routing.discCount };
+    updateDiscProgress();
+    try {
+      await loadStepResources();
+      if (generation !== routingGeneration) return;
+      const url = URL.createObjectURL(new Blob([globalThis.MMC_STEP_WORKER_SOURCE],
+        { type: "text/javascript" }));
+      try {
+        routingWorker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      routingWorker.onmessage = ({ data }) => {
+        if (generation !== routingGeneration) return;
+        if (data.error) {
+          routingWorker.terminate();
+          routingWorker = null;
+          routingSolids = { error: data.error };
+          update3D();
+        } else if (data.complete) {
+          routingWorker.terminate();
+          routingWorker = null;
+          routingSolids = completed === routing.discCount && Array.isArray(data.pins) && data.pins.length === 3
+            ? { meshes, pins: data.pins } : { error: "Incomplete CAD disc preview." };
+          update3D();
+        } else if (Number.isInteger(data.index) && data.index >= 0 &&
+                   data.index < meshes.length && !meshes[data.index] &&
+                   data.mesh && data.mesh.positions && data.mesh.indices) {
+          meshes[data.index] = data.mesh;
+          completed++;
+          routingSolids.completed = completed;
+          updateDiscProgress();
+        } else {
+          routingWorker.terminate();
+          routingWorker = null;
+          routingSolids = { error: "Invalid CAD disc preview result." };
+          update3D();
+        }
+      };
+      routingWorker.onerror = (event) => {
+        if (generation !== routingGeneration) return;
+        routingWorker.terminate();
+        routingWorker = null;
+        routingSolids = { error: event.message || "CAD worker failed." };
+        update3D();
+      };
+      routingWorker.postMessage({ operation: "disc-stack-preview", design, routing,
+        binary: globalThis.MMC_OCCT_BASE64 });
+    } catch (error) {
+      if (generation !== routingGeneration) return;
+      if (routingWorker) routingWorker.terminate();
+      routingWorker = null;
+      routingSolids = { error: error.message };
+      update3D();
+    }
   }
 
   async function startRoutingSolids() {
@@ -866,6 +1271,19 @@
     MMC.viewer3d.setSeparation(+$("separation_slider").value / 100);
   });
   $("single_channel").addEventListener("change", update3D);
+  for (const radio of document.querySelectorAll('input[name="viewer_mode"]')) {
+    radio.addEventListener("change", update3D);
+  }
+  for (const [source, target] of [["disc_view_index", "disc_index"], ["disc_index", "disc_view_index"]]) {
+    $(source).addEventListener("input", () => {
+      $(target).value = $(source).value;
+      clearDiscView();
+      if (currentDiscStack && currentRouting) updateDiscFace();
+    });
+  }
+  $("disc_view_face").addEventListener("change", () => {
+    if (currentDiscStack && currentRouting) updateDiscFace();
+  });
 
   for (const checkbox of document.querySelectorAll(".layer-legend input")) {
     checkbox.addEventListener("change", () => {
@@ -883,6 +1301,7 @@
       document.querySelectorAll(".tab-content").forEach(
         (c) => c.classList.toggle("active", c.id === btn.dataset.tab));
       if (btn.dataset.tab === "tab_3d" && (currentLayout || currentRouting)) update3D();
+      if (btn.dataset.tab === "tab_maze" && currentDiscStack && currentRouting) drawMaze(currentLayout);
     });
   }
 
@@ -918,6 +1337,65 @@
     }
     return stepResources;
   }
+
+  $("discBtn").addEventListener("click", async () => {
+    if (!currentDiscStack || !currentRouting || stepBusy) return;
+    const index = +$("disc_index").value - 1;
+    if (!Number.isInteger(index) || index < 0 || index >= currentRouting.discCount) {
+      $("disc_note").textContent = tr("Numéro de disque invalide.", "Invalid disc number.");
+      return;
+    }
+    stepBusy = true;
+    const generation = ++stepGeneration;
+    $("discBtn").disabled = true;
+    $("disc_note").textContent = tr("Génération CAO en cours…", "Generating CAD…");
+    try {
+      await loadStepResources();
+      if (generation !== stepGeneration) return;
+      const url = URL.createObjectURL(new Blob([globalThis.MMC_STEP_WORKER_SOURCE],
+        { type: "text/javascript" }));
+      try {
+        stepWorker = new Worker(url);
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+      stepWorker.onmessage = ({ data }) => {
+        stepWorker.terminate();
+        stepWorker = null;
+        stepBusy = false;
+        $("discBtn").disabled = false;
+        if (data.error || !data.stl) {
+          $("disc_note").textContent = tr("Échec de l'export STL : ", "STL export failed: ") +
+            (data.error || "Invalid CAD result.");
+          return;
+        }
+        const a = document.createElement("a");
+        a.href = URL.createObjectURL(new Blob([data.stl], { type: "model/stl" }));
+        a.download = `absorbeur-disque-${index + 1}-sur-${currentRouting.discCount}.stl`;
+        a.click();
+        setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+        $("disc_note").textContent = tr("Fichier téléchargé. Vérifiez-le dans le trancheur.",
+          "File downloaded. Inspect it in the slicer.");
+      };
+      stepWorker.onerror = (event) => {
+        stepWorker.terminate();
+        stepWorker = null;
+        stepBusy = false;
+        $("discBtn").disabled = false;
+        $("disc_note").textContent = tr("Échec de l'export STL : ", "STL export failed: ") + event.message;
+      };
+      stepWorker.postMessage({ operation: "disc-stack-stl",
+        design: { shape: currentDesign.shape, faceWidth: currentDesign.faceWidth },
+        routing: currentRouting, index, binary: globalThis.MMC_OCCT_BASE64 });
+    } catch (error) {
+      if (generation !== stepGeneration) return;
+      if (stepWorker) stepWorker.terminate();
+      stepWorker = null;
+      stepBusy = false;
+      $("discBtn").disabled = false;
+      $("disc_note").textContent = tr("Échec de l'export STL : ", "STL export failed: ") + error.message;
+    }
+  });
 
   $("stepBtn").addEventListener("click", async () => {
     if (!currentLayout || stepBusy) return;
@@ -990,12 +1468,14 @@
 
   document.addEventListener("languagechange", () => {
     updateUnitLabels();
+    updateDiscProgress();
     renderResults();
   });
 
   /* First run */
   document.addEventListener("DOMContentLoaded", () => {
     updateUnitLabels();
+    updateDiscProgress();
     $("status").textContent = tr("Calcul en cours…", "Computing…");
     debounceTimer = setTimeout(runDesign, 60);
   });

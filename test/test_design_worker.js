@@ -7,7 +7,8 @@ const MMC = require("../js/generator.js");
 const js = path.join(__dirname, "..", "js");
 const bundled = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname, "..", "vendor", "design-worker.js"), "utf8"), bundled);
-const expectedSource = ["engine.js", "generator.js", "stacked-routing.js", "monolith-optimizer.js", "design-worker.js"]
+const expectedSource = ["engine.js", "generator.js", "stacked-routing.js", "monolith-optimizer.js",
+  "disc-stack-routing.js", "design-worker.js"]
   .map((file) => fs.readFileSync(path.join(js, file), "utf8")).join("\n");
 assert.equal(bundled.MMC_DESIGN_WORKER_SOURCE, expectedSource,
   "Regenerate the bundled worker with npm run vendor:design.");
@@ -53,4 +54,15 @@ assert.equal(monolith.result.feasible, false);
 assert.equal(monolith.result.best, null);
 assert.equal(monolith.result.bestAttempt.design.channelWidth, 0.006);
 assert.ok(monolith.result.bestAttempt.route.channels.length === 64);
+const stackOptions = { f1: 80, f2: 500, mode: "enclosure", shape: "circle",
+  D: 0.22, lossFactor: 1.5, maxStackDepth: 0.3556,
+  printer: { wall: 0.0016, plate: 0.002, bed: 0.305 } };
+const stackWidths = [0.004, 0.006], stackCounts = [16, 32, 64];
+require("../js/disc-stack-routing.js");
+const stackWorker = runWorker(stackOptions, stackWidths, "disc-stack", stackCounts);
+const stackDirect = MMC.optimizeDiscStack(stackOptions, stackWidths, stackCounts);
+delete stackDirect.bestAttempt.design.absorption;
+assert.equal(JSON.stringify(stackWorker.result), JSON.stringify(stackDirect));
+const widthSearch = runWorker(stackOptions, null, "disc-stack-widths", [1, 2, 4]);
+assert.deepEqual(Array.from(widthSearch.widths), MMC.feasibleDiscStackWidths(stackOptions, [1, 2, 4]));
 console.log("Optimization worker parity and error checks passed.");

@@ -18,8 +18,10 @@
                 <button type="button" id="language_toggle" class="language-toggle">English</button>
             </div>
             <h1>Calculateur de métamatériaux audio</h1>
-            <p>Absorbeur acoustique à métamatériau à installer dans le caisson derrière un woofer</p>
-            <small>Canaux quart d'onde repliés — modèle de panneau théorique, sans simulation du haut-parleur ni de la caisse</small>
+            <div id="absorption_intro">
+                <p>Absorbeur acoustique à métamatériau à installer dans le caisson derrière un woofer</p>
+                <small>Canaux quart d'onde repliés — modèle de panneau théorique, sans simulation du haut-parleur ni de la caisse</small>
+            </div>
             <p class="header-notice">Projet expérimental : les prédictions sont théoriques. Les tolérances d'impression, l'assemblage et la porosité du matériau influencent les résultats réels. L'auteur n'est pas responsable des résultats.</p>
             <p class="header-contact"><span>Application de Sylvain Paquette</span>
                 <a href="mailto:sylvain@sylvainpaquette.com" class="email-link"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m4 7 8 6 8-6"/></svg><span class="visually-hidden">Envoyer un courriel à Sylvain Paquette</span></a>
@@ -28,13 +30,25 @@
             <p class="header-feedback">Merci de me rapporter tout problème ou piste d'amélioration par courriel.</p>
         </div>
 
-        <div class="content">
+        <fieldset class="tool-selector">
+            <legend>Choisir un outil</legend>
+            <label><input type="radio" name="tool_mode" value="absorption" checked> <span>Absorption acoustique</span></label>
+            <label><input type="radio" name="tool_mode" value="diffusion"> <span>Diffusion acoustique</span></label>
+        </fieldset>
+
+        <section id="diffusion_panel" class="section diffusion-panel" hidden>
+            <h2>Diffusion acoustique</h2>
+            <p>Outil en développement. Le concept et son modèle seront étudiés ultérieurement.</p>
+        </section>
+
+        <div class="content" id="absorption_panel">
             <!-- CONFIGURATEUR (GAUCHE) -->
             <div class="section configurator">
                 <h2>Configurateur</h2>
+                <p class="muted-note">Absorbeur expérimental en disques assemblés</p>
 
                 <div class="info-box">
-                    La conception se met à jour automatiquement lorsque vous modifiez les paramètres.
+                    Un exemple initial est chargé. La conception se met à jour automatiquement lorsque vous modifiez les paramètres.
                 </div>
                 <p class="muted-note">L'absorbeur est ouvert dans le caisson. Le dégagement et la ventilation du woofer doivent être vérifiés séparément.</p>
 
@@ -48,17 +62,17 @@
                         <div class="frequency-inputs">
                             <div>
                                 <label for="f1" id="f1_label">Fréquence basse de la bande (Hz)</label>
-                                <input type="number" id="f1" min="50" max="20000" value="620" step="any">
+                                <input type="number" id="f1" min="50" max="20000" value="80" step="any">
                             </div>
                             <div>
                                 <label for="f2" id="f2_label">Fréquence haute de la bande (Hz)</label>
-                                <input type="number" id="f2" min="200" max="20000" value="5000" step="any">
+                                <input type="number" id="f2" min="200" max="20000" value="500" step="any">
                             </div>
                         </div>
                         <div class="frequency-band">
                             <div class="frequency-band-track" aria-hidden="true"></div>
-                            <input type="range" id="f1_slider" min="0" max="1000" value="421" step="1" aria-labelledby="f1_label">
-                            <input type="range" id="f2_slider" min="0" max="1000" value="769" step="1" aria-labelledby="f2_label">
+                            <input type="range" id="f1_slider" min="0" max="1000" value="78" step="1" aria-labelledby="f1_label">
+                            <input type="range" id="f2_slider" min="0" max="1000" value="384" step="1" aria-labelledby="f2_label">
                         </div>
                         <small>Échelle logarithmique : de 50 Hz à 20 000 Hz ; écart supérieur à 10 %.</small>
                     </div>
@@ -67,13 +81,11 @@
                         <label for="shape">Forme de la face</label>
                         <select id="shape">
                             <option value="circle">Cercle</option>
-                            <option value="square">Carré</option>
-                            <option value="rectangle">Rectangle</option>
                         </select>
                     </div>
                     <div class="form-group" id="diameter_field">
                         <label for="discD">Diamètre du disque / de la face <span class="length-unit">(mm)</span></label>
-                        <input type="number" id="discD" min="30" max="1000" value="100" step="any">
+                        <input type="number" id="discD" min="30" max="1000" value="220" step="any">
                     </div>
                     <div class="form-group" id="width_field" hidden>
                         <label for="faceWidth">Largeur de la face <span class="length-unit">(mm)</span></label>
@@ -91,35 +103,46 @@
                     </div>
 
                     <div class="form-group">
-                        <label for="chw">Largeur des canaux <span class="length-unit">(mm)</span></label>
-                        <input type="number" id="chw" min="0" max="8" value="0" step="0.5">
-                        <small>0 = optimisation automatique de la largeur.</small>
+                        <fieldset class="unit-switch">
+                            <legend>Largeur des canaux</legend>
+                            <label><input type="radio" name="channel_width_mode" value="auto" checked> <span>Automatique</span></label>
+                            <label><input type="radio" name="channel_width_mode" value="manual"> <span>Manuelle</span></label>
+                        </fieldset>
+                        <div id="channel_width_manual" hidden>
+                            <label for="channel_width_slider">Largeur choisie : <output id="channel_width_value"></output></label>
+                            <input type="range" id="channel_width_slider" min="0" max="0" step="1" value="0" disabled>
+                            <small id="channel_width_note" role="status"></small>
+                        </div>
                     </div>
 
                     <p id="unconstrained_note" class="muted-note">Sans limites d'imprimante : optimisation de 1 à 6 mm (maximum 1 000 canaux). Parois : 0,8 mm ; plaques : 1,2 mm, comme hypothèses géométriques.</p>
-                    <label class="printer-enable"><input type="checkbox" id="monolith_enabled" checked> <span>Prototype monobloc à trajets repliés</span></label>
+                    <div class="form-group" id="stack_depth_field">
+                        <label for="stack_depth">Profondeur maximale de l'assemblage <span class="length-unit">(mm)</span></label>
+                        <input type="number" id="stack_depth" min="0" max="2000" value="0" step="any">
+                        <small>0 = sans limite. Prévoir séparément le dégagement et la ventilation du haut-parleur.</small>
+                    </div>
                     <label class="printer-enable"><input type="checkbox" id="parallel_enabled" checked> <span>Calcul parallèle (Web Workers)</span></label>
                     <p class="muted-note">Répartit l'optimisation acoustique entre plusieurs workers. La construction CAO est indépendante.</p>
                     <details class="printer-settings">
                         <summary>Contraintes d'impression</summary>
-                        <label class="printer-enable"><input type="checkbox" id="printer_enabled"> <span>Activer les contraintes d'impression</span></label>
-                        <fieldset id="printer_controls" disabled>
+                        <label class="printer-enable"><input type="checkbox" id="printer_enabled" checked> <span>Activer les contraintes d'impression</span></label>
+                        <fieldset id="printer_controls">
                             <div class="form-group">
                                 <label for="minch">Canal minimal imprimable <span class="length-unit">(mm)</span></label>
                                 <input type="number" id="minch" min="0.8" max="4" value="2.0" step="0.1">
                             </div>
                             <div class="form-group">
                                 <label for="wall">Épaisseur des parois <span class="length-unit">(mm)</span></label>
-                                <input type="number" id="wall" min="0.4" max="2" value="0.8" step="0.1">
+                                <input type="number" id="wall" min="0.4" max="2" value="1.6" step="0.1">
                                 <small id="wall_note">0,8 mm = deux passes de buse 0,4 mm.</small>
                             </div>
                             <div class="form-group">
                                 <label for="plate">Épaisseur des plaques <span class="length-unit">(mm)</span></label>
-                                <input type="number" id="plate" min="0.6" max="4" value="1.2" step="0.2">
+                                <input type="number" id="plate" min="0.6" max="4" value="2" step="0.2">
                             </div>
                             <div class="form-group">
                                 <label for="bed">Côté du plateau <span class="length-unit">(mm)</span></label>
-                                <input type="number" id="bed" min="100" max="600" value="220" step="1">
+                                <input type="number" id="bed" min="100" max="600" value="305" step="1">
                             </div>
                         </fieldset>
                     </details>
@@ -146,8 +169,23 @@
                 </div>
 
                 <div class="tab-content" id="tab_maze">
-                    <canvas id="maze" width="560" height="560" aria-label="Aperçu 2D du labyrinthe"></canvas>
-                    <p id="mazeInfo" class="muted-note"></p>
+                    <div class="disc-view-layout">
+                        <div id="disc_view_controls" class="disc-view-controls" hidden>
+                            <label for="disc_view_index">Disque à visualiser</label>
+                            <input type="number" id="disc_view_index" min="1" max="1" value="1" step="1">
+                            <label for="disc_view_face">Face à visualiser</label>
+                            <select id="disc_view_face">
+                                <option value="front">Face avant — côté entrée</option>
+                                <option value="back">Face arrière — côté fond</option>
+                            </select>
+                            <small>Faces vues depuis l'extérieur du disque, dans son orientation assemblée.</small>
+                        </div>
+                        <div>
+                            <canvas id="maze" width="560" height="560" aria-label="Aperçu 2D du labyrinthe"></canvas>
+                            <canvas id="disc_face_canvas" width="560" height="560" aria-label="Vue de la face du disque sélectionné" hidden></canvas>
+                        </div>
+                    </div>
+                    <p id="mazeInfo" class="muted-note" role="status"></p>
                     <div id="side_view" hidden>
                         <p id="sideInfo" class="muted-note"></p>
                         <canvas id="side_canvas" width="560" height="180" aria-label="Vue de côté de la géométrie affichée"></canvas>
@@ -157,6 +195,15 @@
                 <div class="tab-content" id="tab_3d">
                     <div class="viewer3d-container">
                         <canvas id="view3d" aria-label="Vue 3D interactive de la pièce"></canvas>
+                        <fieldset class="viewer-mode">
+                            <legend class="visually-hidden">Vue 3D affichée</legend>
+                            <label><input type="radio" name="viewer_mode" id="viewer_mode_parts" value="parts" checked> <span>Pièces</span></label>
+                            <label><input type="radio" name="viewer_mode" id="viewer_mode_paths" value="paths"> <span>Trajets théoriques</span></label>
+                        </fieldset>
+                        <div id="disc_progress_container" class="viewer-progress" hidden>
+                            <label id="disc_progress_label" for="disc_progress"></label>
+                            <progress id="disc_progress" value="0" max="1"></progress>
+                        </div>
                     </div>
                     <p id="route3d_note" class="muted-note" hidden></p>
                     <label id="single_channel_field" hidden><input type="checkbox" id="single_channel"> <span>Afficher uniquement le canal le plus long</span></label>
@@ -174,11 +221,18 @@
                     <p class="muted-note">Rotation : glisser | Zoom : molette | Déplacement : clic droit</p>
                 </div>
 
-                <div class="export-row">
+                <div class="export-row" hidden>
                     <button type="button" id="stlBtn" disabled>Télécharger le STL</button>
                     <small id="stl_note"></small>
                 </div>
-                <div class="export-row">
+                <div class="export-row" id="disc_export" hidden>
+                    <label for="disc_index">Numéro du disque à imprimer</label>
+                    <input type="number" id="disc_index" min="1" value="1" step="1">
+                    <button type="button" id="discBtn" disabled>Télécharger ce disque STL</button>
+                    <small>Imprimer les disques à plat, gorges vers le haut ; imprimer le couvercle arrière, face pleine sur le plateau. Assembler les disques numérotés en retournant les pairs autour de l'axe X, puis retourner le couvercle. Aligner les flèches. Prévoir trois pions séparés de Ø 3 × 4 mm par jonction, dans des trous de Ø 3,4 mm ; tester le jeu avec votre filament. Coller et étanchéifier sans obstruer les canaux.</small>
+                    <small id="disc_note" role="status"></small>
+                </div>
+                <div class="export-row" hidden>
                     <label for="step_part">Contenu du STEP</label>
                     <select id="step_part">
                         <option value="assembly">Assemblé — 3 solides non fusionnés</option>
@@ -192,7 +246,7 @@
             </div>
         </div>
 
-        <div class="footer">
+        <div class="footer" id="absorption_footer">
             <p>Physique : canaux viscothermiques de Stinson (1991) · Yang, Chen, Fu &amp; Sheng, <em>Optimal sound-absorbing structures</em>, Mater. Horiz. 4, 673 (2017). Le couplage au caisson n'est pas modélisé.</p>
         </div>
     </div>
@@ -204,11 +258,13 @@
     <script src="js/generator.js"></script>
     <script src="js/stacked-routing.js"></script>
     <script src="js/monolith-optimizer.js"></script>
+    <script src="js/disc-stack-routing.js"></script>
     <script src="js/layout.js"></script>
     <script src="js/route3d.js"></script>
     <script src="js/export-validation.js"></script>
     <script src="js/stl.js"></script>
     <script src="js/viewer3d.js"></script>
+    <script src="js/disc-face-view.js"></script>
     <script src="js/i18n.js"></script>
     <script src="js/units.js"></script>
     <script src="vendor/design-worker.js"></script>

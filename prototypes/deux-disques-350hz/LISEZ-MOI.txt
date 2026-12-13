@@ -1,0 +1,43 @@
+PROTOTYPE EXPERIMENTAL : DEUX DISQUES, UN CANAL
+
+Objectif : tester l'impression et l'etancheite d'un canal replie sur deux
+disques. Ce n'est pas un absorbeur large bande ni une conception validee pour
+un haut-parleur ou son caisson.
+
+Pieces : disque-a.stl et disque-b.stl, en millimetres et deja orientees pour
+impression, face plate sur le plateau. Les STEP individuels sont fournis pour
+inspection CAO ; assemblage.step montre les pieces assemblees, sans les coller.
+Diametre 110 mm, epaisseur assemblee 12 mm ; canal nominal 4 x 4 mm.
+Chaque disque a un fond de 2 mm. Trois pions de 3 mm de diametre s'engagent
+dans des trous de 3,4 mm de diametre : ajustement a tester sur votre imprimante.
+
+Canal : une ouverture carree sous le disque A, deux labyrinthes en vis-a-vis,
+une transition au centre et une extremite fermee dans B. Retourner B autour de
+son axe X : les gorges sont alors face a face et les pions correspondent aux
+trous. Les pions asymetriques imposent une orientation. Verifier visuellement
+le passage central et le bon alignement avant collage.
+
+Les lignes centrales horizontales totalisent 242 mm ; avec les 4 mm de
+transition entre etages et les 4 mm de l'entree au centre du canal, la
+longueur geometrique indicative est d'environ 250 mm. L'estimation tres
+simplifiee c/(4L), avec c = 343 m/s, donne environ 340 Hz. Ce n'est pas une prediction mesuree :
+correction d'entree, angles, pertes et conditions du caisson la modifient.
+La petite ouverture unique occupe environ 0,17 % de la face : ce prototype
+sert a tester un trajet, pas a promettre une absorption utile du caisson.
+
+Verifier les couches dans votre slicer avant impression : fonds poses a plat,
+gorges et logements de pions ouverts vers le haut, sans supports internes.
+Le slicer, la machine et le materiau determinent la faisabilite. Aucun essai
+d'impression n'a encore ete realise. Pour limiter les fuites, regler les
+parois et fonds pour obtenir des surfaces continues, puis tester la planeite.
+
+Avant le collage definitif, verifier a sec les pions et l'assemblage. Appliquer
+une fine couche de colle compatible avec le filament sur les zones de contact,
+en evitant les gorges, la transition et les logements. Presser uniformement,
+puis laisser polymeriser selon les instructions du fabricant. L'etancheite
+n'est pas garantie par la CAO : un essai d'etancheite a faible pression et
+une mesure acoustique restent necessaires. Les pions ne sont pas un joint.
+
+Ce fichier est un prototype distinct du calculateur : il ne modifie ni son
+optimiseur, ni ses exports. Reproduction : node tools/two-disc-prototype.js
+avec les dependances du projet installees.

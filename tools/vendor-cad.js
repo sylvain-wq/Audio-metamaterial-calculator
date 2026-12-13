@@ -24,6 +24,7 @@ async function main() {
       "self.MMC={};",
       fs.readFileSync(path.join(root, "js", "export-validation.js"), "utf8"),
       fs.readFileSync(path.join(root, "js", "step.js"), "utf8"),
+      fs.readFileSync(path.join(root, "js", "disc-stack-cad.js"), "utf8"),
       fs.readFileSync(path.join(root, "js", "step-worker.js"), "utf8"),
     ].join("\n");
     fs.writeFileSync(path.join(dest, "occt-worker.js"),
